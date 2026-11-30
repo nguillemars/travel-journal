@@ -1,0 +1,114 @@
+---
+// Modifier une étape (page protégée par le middleware). Pour le départ, seule la date se modifie (Q59).
+// Pour un retour à un lieu déjà visité (Q73) : la mini-fiche (date + transport), les photos restant sur le lieu d'origine.
+import FicheEtape from '../../../../components/admin/FicheEtape.astro';
+import FicheRetour from '../../../../components/admin/FicheRetour.astro';
+import PhotosEtape from '../../../../components/admin/PhotosEtape.astro';
+import { modifierDateDepart, modifierEtape, modifierRetour } from '../../../../db/ecritures-etapes';
+import { chargerParcours } from '../../../../db/requetes';
+import Admin from '../../../../layouts/Admin.astro';
+import { ajouterJours, lireDateDepart, lireFicheEtape, lireRetour, valeursDepuisEtape, type ErreursFiche, type ValeursFiche } from '../../../../lib/fiche-etape';
+import { dateDuJour, lieuDe, pointsDuParcours } from '../../../../lib/parcours';
+import { PAGE_CONNEXION } from '../../../../lib/acces';
+import { lireIdentifiant } from '../../../../lib/identifiants';
+
+// Deuxième verrou (en plus du middleware) : sans propriétaire connecté, on renvoie vers la connexion
+if (!Astro.locals.proprietaire) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const id = lireIdentifiant(Astro.params.id);
+const parcours = await chargerParcours();
+const { depart, etapes } = parcours;
+const etape = etapes.find((e) => e.id === id);
+const estDepart = depart !== null && depart.id === id;
+if (id === null || (!etape && !estDepart)) return Astro.redirect('/admin?erreur=introuvable', 303);
+// Un retour (Q73) : son lieu d'origine
+const origine = etape?.retourDe ? etapes.find((e) => e.id === etape.retourDe) : undefined;
+
+const demain = ajouterJours(dateDuJour('UTC'), 1);
+// Valeurs affichées : celles de l'étape (ou, après une erreur, celles qui ont été saisies)
+let valeurs: ValeursFiche = origine ? { date: etape!.dateDebut, transport: etape!.transport ?? '' } : etape ? valeursDepuisEtape(etape) : { date: depart!.dateDebut };
+let erreurs: ErreursFiche = {};
+let erreurGenerale = '';
+// Messages après une action (étape tout juste publiée, photo supprimée)
+const MESSAGES_PHOTOS: Record<string, string> = { supprimee: 'Photo supprimée.', introuvable: 'Cette photo n’existe pas (ou plus).' };
+const annonce = Astro.url.searchParams.get('publiee') && etape ? `${etape.ville} a été publiée. Ajoute tes photos ci-dessous, maintenant ou plus tard.` : MESSAGES_PHOTOS[Astro.url.searchParams.get('photo') ?? ''];
+
+if (Astro.request.method === 'POST') {
+  const formulaire = await Astro.request.formData().catch(() => null);
+  if (!formulaire) {
+    erreurGenerale = 'Le formulaire n’a pas pu être lu. Réessaie.';
+  } else if (estDepart) {
+    // Le départ : au plus tard le jour de la première étape (Q60)
+    const lu = lireDateDepart(formulaire, { max: etapes[0]?.dateDebut ?? demain });
+    if (lu.ok) {
+      const fait = await modifierDateDepart(id, lu.dateDebut);
+      return Astro.redirect(fait.ok ? `/admin?modifiee=${id}` : `/admin?erreur=${fait.raison}`, 303);
+    }
+    erreurs = { date: lu.erreur };
+    valeurs = { date: String(formulaire.get('date') ?? '') };
+  } else if (origine) {
+    // Retour : le lieu ne change pas ; la date reste après la première arrivée dans ce lieu
+    const sejours = etapes.filter((e) => e.id !== id).map((e) => ({ lieu: lieuDe(e), date: e.dateDebut }));
+    const resultat = lireRetour(sejours, formulaire, [origine], { min: depart?.dateDebut ?? null, max: demain });
+    if (resultat.ok) {
+      const fait = await modifierRetour(id, resultat.donnees);
+      return Astro.redirect(fait.ok ? `/admin?modifiee=${id}` : `/admin?erreur=${fait.raison}`, 303);
+    }
+    valeurs = resultat.valeurs;
+    erreurs = resultat.erreurs;
+  } else {
+    // Un lieu qui a des retours (Q73) : sa première arrivée reste avant le premier retour
+    const premierRetour = etapes.find((e) => e.retourDe === id)?.dateDebut;
+    const resultat = lireFicheEtape(formulaire, { min: depart?.dateDebut ?? null, max: demain, avantLe: premierRetour });
+    if (resultat.ok) {
+      const fait = await modifierEtape(id, resultat.donnees);
+      return Astro.redirect(fait.ok ? `/admin?modifiee=${id}` : `/admin?erreur=${fait.raison}`, 303);
+    }
+    valeurs = resultat.valeurs;
+    erreurs = resultat.erreurs;
+  }
+}
+---
+
+<Admin titre={estDepart ? 'Modifier le départ' : origine ? `Modifier le retour à ${origine.ville}` : `Modifier ${etape!.ville}`}>
+  {origine ? (
+    <>
+      <FicheRetour titre="Modifier le retour" bouton="Enregistrer" lieu={origine} valeurs={valeurs} erreurs={erreurs} erreurGenerale={erreurGenerale} />
+      <p class="aide photos-ailleurs">Les photos et le récit sont sur la fiche du lieu&nbsp;: <a href={`/admin/etapes/${origine.id}#photos`}>{origine.ville}</a>.</p>
+    </>
+  ) : estDepart ? (
+    <form method="post" class="depart">
+      <h1>Départ · {depart!.ville}</h1>
+      <p class="aide">Le départ ne se modifie que pour sa date&nbsp;: c’est l’origine du parcours.</p>
+      {erreurGenerale && <p class="erreur" role="alert">{erreurGenerale}</p>}
+      <label>Date de départ
+        <input type="date" name="date" value={valeurs.date} required {...(erreurs.date ? { 'aria-invalid': 'true', 'aria-describedby': 'erreur-date' } : {})} />
+      </label>
+      {erreurs.date && <p class="erreur" id="erreur-date">{erreurs.date}</p>}
+      <button type="submit" class="bouton">Enregistrer</button>
+      <a href="/admin" class="lien-secondaire">Annuler</a>
+    </form>
+  ) : (
+    <>
+    {annonce && <p class="annonce" role="status">{annonce}</p>}
+    <FicheEtape
+      titre={`Modifier ${etape!.ville}`}
+      bouton="Enregistrer"
+      valeurs={valeurs}
+      erreurs={erreurs}
+      erreurGenerale={erreurGenerale}
+      points={pointsDuParcours(parcours)}
+      idEdite={id}
+    />
+    <PhotosEtape etapeId={id} ville={etape!.ville} photos={etape!.photos} />
+    </>
+  )}
+</Admin>
+
+<style>
+  .depart { display: grid; gap: 14px; }
+  .aide { margin: 0; color: var(--doux); }
+  .photos-ailleurs { margin-top: 20px; font-size: 14px; }
+  label { display: grid; gap: 8px; font-weight: 600; }
+  input[type='date'] { min-height: 52px; padding: 0 14px; border: 1.5px solid var(--trait); border-radius: 14px; font: 500 17px 'Inter', system-ui, sans-serif; }
+</style>

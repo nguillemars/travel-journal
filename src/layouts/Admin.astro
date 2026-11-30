@@ -1,0 +1,59 @@
+---
+// Mise en page commune des pages d'administration : colonne étroite, pensée pour le téléphone.
+import EnvoisEnAttente from '../components/admin/EnvoisEnAttente.astro';
+import SaisiesEnAttente from '../components/admin/SaisiesEnAttente.astro';
+import Base from './Base.astro';
+
+interface Props {
+  titre: string;
+  sur?: string; // petite ligne au-dessus du titre
+}
+const { titre, sur = 'Carnet de voyage · administration' } = Astro.props;
+---
+
+<Base titre={`${titre} · Carnet de voyage`}>
+  {/* Raccourci sur l'écran d'accueil (Q54) : icône, nom « Carnet », ouverture de /admin en plein écran */}
+  <link slot="head" rel="manifest" href="/admin.webmanifest" />
+  <link slot="head" rel="apple-touch-icon" href="/admin-icone-180.png" />
+  <meta slot="head" name="apple-mobile-web-app-capable" content="yes" />
+  <meta slot="head" name="apple-mobile-web-app-title" content="Carnet" />
+  <main class="admin">
+    <p class="sur">{sur}</p>
+    <EnvoisEnAttente />
+    <SaisiesEnAttente />
+    <slot />
+  </main>
+</Base>
+
+<style is:global>
+  .admin { max-width: 420px; margin: 0 auto; padding: 48px 20px; }
+  .admin .sur { margin: 0 0 24px; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--doux); }
+  .admin h1 { margin: 0 0 8px; font-size: 30px; letter-spacing: -0.02em; }
+  .admin .bouton {
+    width: 100%; min-height: 54px; border: 0; border-radius: 14px; cursor: pointer;
+    background: var(--encre); color: #fff; font: 600 17px 'Inter', system-ui, sans-serif;
+  }
+  .admin .bouton.secondaire { border: 1.5px solid var(--trait); background: #fff; color: var(--encre); }
+  /* Lien discret (« Annuler ») : assez haut pour le pouce (44 px minimum) */
+  .admin .lien-secondaire { display: flex; align-items: center; justify-content: center; min-height: 44px; color: var(--doux); font-size: 15px; }
+  /* Texte lu par les lecteurs d'écran mais invisible à l'œil (étiquettes de champs déjà évidents) */
+  .admin .visuellement-cache { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* Anneau de focus bien visible pour tous les champs (clavier ou lecteur d'écran) */
+  .admin :is(input, textarea, select):focus-visible { outline: 2px solid var(--encre); outline-offset: 2px; }
+  /* Message après une action (« Kyōto a été ajoutée. ») */
+  /* Ruban des transports et champ de date, communs à la fiche d'étape et à la mini-fiche « retour » (Q73) */
+  .admin .champ-date { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--doux); }
+  .admin .champ-date input { min-height: 44px; padding: 0 12px; border: 1.5px solid var(--trait); border-radius: 999px; font: 500 15px 'Inter', system-ui, sans-serif; background: #fff; }
+  .admin .transports { display: flex; gap: 8px; min-width: 0; margin: 0 -20px 0 0; padding: 0 20px 2px 0; border: 0; overflow-x: auto; scrollbar-width: none; }
+  .admin .transport {
+    position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px;
+    border: 1.5px solid var(--trait); border-radius: 999px; background: #fff; font: 500 14px 'Inter', system-ui, sans-serif; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .admin .transport input { position: absolute; opacity: 0; pointer-events: none; }
+  .admin .transport:has(input:checked) { border-color: var(--accent); background: var(--erreur-fond); box-shadow: 0 0 0 3px var(--accent-halo); }
+  .admin .transport:has(input:checked) .icone { color: var(--accent); }
+  .admin .transport:has(input:focus-visible) { outline: 2px solid var(--encre); outline-offset: 2px; }
+  .admin .annonce { margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: var(--fond-doux); font-size: 14px; }
+  .admin .erreur { margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: var(--erreur-fond); color: var(--erreur); font-size: 14px; }
+</style>

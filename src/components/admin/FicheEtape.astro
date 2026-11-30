@@ -1,0 +1,354 @@
+---
+// Fiche « étape » de l'administration (variante C du prototype prototype/admin, réécrite proprement).
+// Sert à créer ET à modifier une étape. Pensée pour le pouce : ville en grand, date déjà remplie,
+// transports en ruban, récit replié, aperçu en direct de la carte telle qu'elle apparaîtra dans la frise.
+// Le serveur revérifie tout (src/lib/fiche-etape.ts) : le navigateur ne fait qu'aider.
+import Check from '@lucide/astro/icons/check';
+import IconeTransport from '../carnet/IconeTransport.astro';
+import { RECIT_MAX, type ErreursFiche, type ValeursFiche } from '../../lib/fiche-etape';
+import { LIBELLES_TRANSPORT, type PointDuParcours } from '../../lib/parcours';
+import { TRANSPORTS } from '../../lib/transports';
+
+interface Props {
+  titre: string; // « Nouvelle étape » ou « Modifier Osaka »
+  bouton: string; // « Publier » ou « Enregistrer »
+  valeurs: ValeursFiche; // valeurs à afficher (étape existante, ou saisie à corriger)
+  erreurs?: ErreursFiche;
+  erreurGenerale?: string; // formulaire illisible, par exemple
+  points: PointDuParcours[]; // le parcours (départ compris), dans l'ordre : pour l'aperçu « … km depuis X »
+  idEdite: number | null; // l'étape modifiée (null pour une nouvelle)
+}
+const { titre, bouton, valeurs, erreurs = {}, erreurGenerale, points, idEdite } = Astro.props;
+const v = (nom: string) => valeurs[nom] ?? '';
+const villeChoisie = v('pays') !== '' && v('latitude') !== '';
+// Attributs d'accessibilité d'un champ en erreur : signalé comme invalide, relié à son message
+const enErreur = (champ: keyof ErreursFiche) => (erreurs[champ] ? { 'aria-invalid': 'true' as const, 'aria-describedby': `erreur-${champ}` } : {});
+const AIDE_VILLE = 'Ville, île, région… : tape au moins 2 lettres, puis choisis dans la liste.';
+---
+
+<form method="post" class="fiche" data-fiche data-points={JSON.stringify(points)} data-id-edite={idEdite ?? ''} data-aide={AIDE_VILLE} data-lieu-choisi={villeChoisie ? `${v('ville')} · ${v('pays')}` : ''}>
+  <h1>{titre}</h1>
+  {erreurGenerale && <p class="erreur" role="alert">{erreurGenerale}</p>}
+
+  {/* Lieu : suggestions Open-Meteo (ville, île, région…) ; le choix remplit les champs cachés (pays, coordonnées, fuseau).
+      Une fois le lieu choisi, la case devient le NOM AFFICHÉ (Q72) : on peut le modifier sans perdre la position. */}
+  <div class="ville">
+    <label for="ville" class="visuellement-cache">Lieu (nom affiché)</label>
+    <input
+      id="ville" name="ville" type="text" value={v('ville')} placeholder={'Où es-tu ?'} autocomplete="off" enterkeyhint="search" required
+      role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" data-ville
+      {...enErreur('ville')}
+    />
+    <ul id="suggestions" class="suggestions" data-suggestions hidden></ul>
+    <input type="hidden" name="pays" value={v('pays')} data-cache="pays" />
+    <input type="hidden" name="code_pays" value={v('code_pays')} data-cache="code_pays" />
+    <input type="hidden" name="latitude" value={v('latitude')} data-cache="latitude" />
+    <input type="hidden" name="longitude" value={v('longitude')} data-cache="longitude" />
+    <input type="hidden" name="fuseau" value={v('fuseau')} data-cache="fuseau" />
+    <p class="info" data-info role="status">
+      <span class="coche" data-coche hidden={!villeChoisie}><Check size={14} aria-hidden="true" /></span>
+      <span data-info-texte>{villeChoisie ? `${v('pays')} · fuseau ${v('fuseau')} · tu peux renommer` : AIDE_VILLE}</span>
+      <button type="button" class="changer" data-changer hidden={!villeChoisie}>Changer de lieu</button>
+    </p>
+    {erreurs.ville && <p class="erreur" id="erreur-ville" data-erreur-de="ville">{erreurs.ville}</p>}
+  </div>
+
+  <label class="champ-date">Arrivée le <input type="date" name="date" value={v('date')} required data-date {...enErreur('date')} /></label>
+  {erreurs.date && <p class="erreur" id="erreur-date" data-erreur-de="date">{erreurs.date}</p>}
+
+  {/* Transports : de vrais boutons radio, habillés en pastilles et alignés en ruban */}
+  <fieldset class="transports" {...enErreur('transport')}>
+    <legend class="visuellement-cache">Comment es-tu arrivé&nbsp;?</legend>
+    {TRANSPORTS.map((t) => (
+      <label class="transport">
+        <input type="radio" name="transport" value={t} checked={v('transport') === t} required />
+        <IconeTransport transport={t} />
+        <span>{LIBELLES_TRANSPORT[t]}</span>
+      </label>
+    ))}
+  </fieldset>
+  {erreurs.transport && <p class="erreur" id="erreur-transport" data-erreur-de="transport">{erreurs.transport}</p>}
+
+  <details class="pli" open={v('recit') !== '' || !!erreurs.recit}>
+    <summary>Récit <small>(facultatif)</small></summary>
+    <label for="recit" class="visuellement-cache">Récit de l'étape</label>
+    <textarea id="recit" name="recit" rows="6" maxlength={RECIT_MAX} placeholder="Quelques lignes sur l'étape…" data-recit {...enErreur('recit')}>{v('recit')}</textarea>
+    <p class="compteur" data-compteur>{v('recit').length} / {RECIT_MAX}</p>
+    {erreurs.recit && <p class="erreur" id="erreur-recit" data-erreur-de="recit">{erreurs.recit}</p>}
+  </details>
+
+  {idEdite === null && <p class="note-photos">Les photos s'ajoutent juste après avoir publié.</p>}
+
+  <p class="sur" aria-hidden="true">Aperçu dans la frise</p>
+  <div class="apercu" aria-hidden="true">
+    <p class="apercu-date" data-apercu-date></p>
+    <p class="apercu-ville" data-apercu-ville></p>
+    <p class="apercu-trajet" data-apercu-trajet></p>
+    <p class="apercu-recit" data-apercu-recit></p>
+  </div>
+
+  <button type="submit" class="bouton publier" data-publier>{bouton}</button>
+  <a href="/admin" class="lien-secondaire">Annuler</a>
+</form>
+
+<script>
+  import { distanceKm, jour, km, LIBELLES_TRANSPORT, periode, situerDansParcours, type PointDuParcours } from '../../lib/parcours';
+  import type { Transport } from '../../lib/transports';
+
+  import { estLieuComplet, typeDeLieu, type LieuComplet, type LieuOpenMeteo } from '../../lib/lieux';
+  import { EVENEMENT_ETAT_PHOTOS, type EtatPhotos } from '../../lib/photos';
+
+  const form = document.querySelector<HTMLFormElement>('[data-fiche]');
+
+  if (form) {
+    const AIDE_VILLE = form.dataset.aide!; // défini une seule fois, côté serveur
+    const champVille = form.querySelector<HTMLInputElement>('[data-ville]')!;
+    const liste = form.querySelector<HTMLUListElement>('[data-suggestions]')!;
+    const coche = form.querySelector<HTMLElement>('[data-coche]')!;
+    const infoTexte = form.querySelector<HTMLElement>('[data-info-texte]')!;
+    const boutonChanger = form.querySelector<HTMLButtonElement>('[data-changer]')!;
+    const cache = (nom: string) => form.querySelector<HTMLInputElement>(`[data-cache="${nom}"]`)!;
+    const date = form.querySelector<HTMLInputElement>('[data-date]')!;
+    const recit = form.querySelector<HTMLTextAreaElement>('[data-recit]')!;
+    const compteur = form.querySelector<HTMLElement>('[data-compteur]')!;
+    const bouton = form.querySelector<HTMLButtonElement>('[data-publier]')!;
+    const points: PointDuParcours[] = JSON.parse(form.dataset.points || '[]');
+    const idEdite = form.dataset.idEdite ? Number(form.dataset.idEdite) : null;
+
+    const villeChoisie = () => cache('latitude').value !== '';
+    const informer = (texte: string, avecCoche = false) => {
+      infoTexte.textContent = texte;
+      coche.hidden = !avecCoche;
+      boutonChanger.hidden = !avecCoche; // « Changer de lieu » n'a de sens qu'une fois un lieu choisi
+    };
+    // Un message d'erreur du serveur disparaît dès que son champ est corrigé
+    const effacerErreur = (champ: string) => {
+      form.querySelector(`[data-erreur-de="${champ}"]`)?.remove();
+      form.querySelector(`[aria-describedby="erreur-${champ}"]`)?.removeAttribute('aria-invalid');
+    };
+    const montrerListe = (visible: boolean) => {
+      liste.hidden = !visible;
+      champVille.setAttribute('aria-expanded', String(visible));
+    };
+
+    // --- Suggestions de villes (Open-Meteo, gratuit et sans clé) ---
+    // Une seule recherche à la fois : chaque frappe annule la précédente, pour qu'une réponse lente
+    // (« Ky ») n'écrase jamais une réponse plus récente (« Kyoto »).
+    let minuteur = 0;
+    let rechercheEnCours: AbortController | null = null;
+
+    // Un lieu est déjà choisi et on retape le nom : c'est peut-être un nouveau nom pour le MÊME lieu (« Kanazawa »),
+    // peut-être un autre endroit (« Kyoto »). La position est gardée, mais on cherche quand même : si une suggestion
+    // est touchée, le lieu change ; sinon, c'est un simple renommage, et la fiche le dit clairement.
+    const renommer = () => {
+      effacerErreur('ville');
+      informer(`Nouveau nom pour le même lieu (${form.dataset.lieuChoisi}). Autre endroit\u00a0? Choisis-le ci-dessous.`, true);
+      clearTimeout(minuteur);
+      rechercheEnCours?.abort();
+      const texte = champVille.value.trim();
+      if (texte.length < 2) { montrerListe(false); majApercu(); return; }
+      minuteur = window.setTimeout(() => chercher(texte), 250);
+      majApercu();
+    };
+
+    champVille.addEventListener('input', () => (villeChoisie() ? renommer() : rechercherDepuisLaCase()));
+
+    // « Changer de lieu » : on oublie le lieu choisi et on relance une recherche avec le texte de la case
+    boutonChanger.addEventListener('click', () => {
+      ['pays', 'code_pays', 'latitude', 'longitude', 'fuseau'].forEach((n) => (cache(n).value = ''));
+      champVille.select();
+      champVille.focus();
+      rechercherDepuisLaCase();
+    });
+
+    function rechercherDepuisLaCase() {
+      informer(AIDE_VILLE);
+      clearTimeout(minuteur);
+      rechercheEnCours?.abort();
+      const texte = champVille.value.trim();
+      if (texte.length < 2) { montrerListe(false); majApercu(); return; }
+      minuteur = window.setTimeout(() => chercher(texte), 250);
+      majApercu();
+    }
+
+    async function chercher(texte: string) {
+      const recherche = new AbortController();
+      rechercheEnCours = recherche;
+      // Sur un réseau lent (en voyage), la réponse peut prendre plusieurs secondes. En renommage, le message « même lieu » reste.
+      if (!villeChoisie()) informer('Recherche…');
+      try {
+        const reponse = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(texte)}&count=6&language=fr&format=json`, { signal: recherche.signal });
+        if (!reponse.ok) throw new Error(`HTTP ${reponse.status}`);
+        const d = (await reponse.json()) as { results?: LieuOpenMeteo[] }; // réponse de la recherche de lieux d'Open-Meteo
+        if (recherche !== rechercheEnCours) return; // réponse périmée (une frappe ou un choix plus récent) : on l'ignore
+        // On ne propose que les lieux complets (pays et fuseau connus), sinon le serveur les refuserait
+        const lieux = (d.results ?? []).filter(estLieuComplet);
+        liste.replaceChildren(...lieux.map(creerSuggestion));
+        montrerListe(lieux.length > 0);
+        if (villeChoisie()) return; // renommage : le message « même lieu » reste affiché
+        if (lieux.length > 0) informer('Choisis dans la liste.');
+        else informer(`Aucun lieu trouvé pour « ${texte} ». Vérifie l’orthographe (ex. : « Hokkaidō »).`);
+      } catch (erreur) {
+        if ((erreur as Error).name === 'AbortError') return; // annulée par une frappe plus récente : normal
+        montrerListe(false);
+        informer('Suggestions indisponibles (pas de réseau ?). Réessaie dans un instant.');
+      }
+    }
+
+    function creerSuggestion(lieu: LieuComplet) {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = lieu.name; // textContent : aucun risque d'injecter du HTML
+      const precision = document.createElement('small');
+      precision.textContent = [typeDeLieu(lieu.feature_code), lieu.admin1, lieu.country].filter(Boolean).join(' · ');
+      b.appendChild(precision);
+      b.addEventListener('click', () => choisir(lieu));
+      li.appendChild(b);
+      return li;
+    }
+
+    function choisir(lieu: LieuComplet) {
+      rechercheEnCours?.abort();
+      champVille.value = lieu.name;
+      cache('pays').value = lieu.country;
+      cache('code_pays').value = lieu.country_code ?? '';
+      cache('latitude').value = String(lieu.latitude);
+      cache('longitude').value = String(lieu.longitude);
+      cache('fuseau').value = lieu.timezone;
+      form!.dataset.lieuChoisi = `${lieu.name} · ${typeDeLieu(lieu.feature_code)} · ${lieu.country}`;
+      informer(`${typeDeLieu(lieu.feature_code)} · ${lieu.country} · fuseau ${lieu.timezone} · tu peux renommer`, true);
+      montrerListe(false);
+      effacerErreur('ville');
+      majApercu();
+    }
+
+    // Clavier du téléphone : « Entrée » ne doit pas envoyer la fiche avant d'avoir choisi la ville.
+    // S'il y a des suggestions, « Entrée » choisit la première ; Échap ferme la liste (et garde un simple renommage).
+    champVille.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !villeChoisie()) {
+        ev.preventDefault();
+        liste.querySelector<HTMLButtonElement>('button')?.click();
+      }
+      if (ev.key === 'Escape') montrerListe(false);
+    });
+    liste.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') { montrerListe(false); champVille.focus(); }
+    });
+
+    // --- Aperçu en direct : les mêmes dates et le même « km depuis … » que la vraie frise ---
+    function majApercu() {
+      const transport = form!.querySelector<HTMLInputElement>('input[name="transport"]:checked')?.value as Transport | undefined;
+      const { avant, apres } = date.value ? situerDansParcours(points, date.value, idEdite) : { avant: null, apres: null };
+      const ici = { latitude: Number(cache('latitude').value), longitude: Number(cache('longitude').value) };
+      const quand = !date.value ? '…' : apres ? periode({ dateDebut: date.value, dateFinAffichee: apres.date }) : `● En ce moment · depuis le ${jour(date.value)}`;
+      const distance = avant && villeChoisie() ? `${km(distanceKm(avant, ici))} depuis ${avant.ville}` : '';
+      form!.querySelector('[data-apercu-date]')!.textContent = quand;
+      form!.querySelector('[data-apercu-ville]')!.textContent = champVille.value ? `${champVille.value}${cache('pays').value ? `, ${cache('pays').value}` : ''}` : 'Ville';
+      form!.querySelector('[data-apercu-trajet]')!.textContent = transport ? [LIBELLES_TRANSPORT[transport], distance].filter(Boolean).join(' · ') : 'Choisis un transport';
+      form!.querySelector('[data-apercu-recit]')!.textContent = recit.value;
+    }
+
+    recit.addEventListener('input', () => { compteur.textContent = `${recit.value.length} / ${recit.maxLength}`; effacerErreur('recit'); majApercu(); });
+    date.addEventListener('input', () => { effacerErreur('date'); majApercu(); });
+    form.querySelectorAll('input[name="transport"]').forEach((r) => r.addEventListener('change', () => { effacerErreur('transport'); majApercu(); }));
+
+    // Un seul envoi : le bouton se désactive au premier toucher (évite les étapes en double sur un réseau lent)
+    // Des photos de cette étape sont en cours d'envoi (section Photos, plus bas). Elles sont gardées sur le téléphone
+    // (Q75), mais recharger la page couperait l'envoi en cours, à recommencer : on attend donc qu'elles soient
+    // arrivées, puis on enregistre tout seul. Si l'envoi se met en PAUSE (réseau coupé, session expirée), on n'envoie
+    // pas la fiche (elle échouerait et la saisie serait perdue) : on rend la main, avec une explication.
+    // Dernier état connu de la file d'envoi, pour savoir à tout moment si des photos de CETTE étape partent encore
+    let etatPhotos: EtatPhotos = { parEtape: {}, enMarche: false, enPause: false };
+    document.addEventListener(EVENEMENT_ETAT_PHOTOS, (ev) => (etatPhotos = (ev as CustomEvent<EtatPhotos>).detail));
+    const photosDeCetteEtapeEnCours = () => etatPhotos.enMarche && idEdite !== null && (etatPhotos.parEtape[idEdite] ?? 0) > 0;
+
+    const attendreLesPhotos = () => {
+      bouton.disabled = true;
+      bouton.textContent = 'Enregistrement dès que les photos sont envoyées…';
+      const suivre = (ev: Event) => {
+        const { parEtape, enMarche, enPause } = (ev as CustomEvent<EtatPhotos>).detail;
+        const restantes = idEdite !== null ? (parEtape[idEdite] ?? 0) : 0;
+        if (enMarche && restantes > 0) {
+          bouton.textContent = `Enregistrement dès que les photos sont envoyées (encore ${restantes})…`;
+          return;
+        }
+        document.removeEventListener(EVENEMENT_ETAT_PHOTOS, suivre);
+        if (restantes > 0 || enPause) {
+          bouton.disabled = false;
+          bouton.textContent = bouton.dataset.libelle ?? 'Enregistrer';
+          informer('Envoi des photos en pause : enregistre quand tu veux (avec du réseau), elles attendent sur le téléphone.', villeChoisie());
+          return;
+        }
+        form!.requestSubmit(); // les photos de cette étape sont arrivées : on enregistre la fiche
+      };
+      document.addEventListener(EVENEMENT_ETAT_PHOTOS, suivre);
+    };
+
+    form.addEventListener('submit', (ev) => {
+      // Sans réseau, l'envoi de la fiche échouerait et la saisie serait perdue : on la garde à l'écran
+      if (!navigator.onLine) {
+        ev.preventDefault();
+        informer('Pas de réseau : ta saisie reste ici, appuie de nouveau sur « ' + (bouton.dataset.libelle ?? 'Enregistrer') + ' » quand le réseau revient.', villeChoisie());
+        return;
+      }
+      if (photosDeCetteEtapeEnCours()) {
+        ev.preventDefault();
+        attendreLesPhotos();
+        return;
+      }
+      bouton.disabled = true;
+      bouton.textContent = 'Envoi en cours…';
+    });
+    // Retour arrière du navigateur : la page revient de la mémoire avec le bouton désactivé ; on le réactive
+    addEventListener('pageshow', () => {
+      bouton.disabled = false;
+      bouton.textContent = bouton.dataset.libelle ?? bouton.textContent;
+    });
+    bouton.dataset.libelle = bouton.textContent ?? '';
+    majApercu();
+  }
+</script>
+
+<style>
+  .fiche { display: grid; gap: 14px; }
+  .fiche h1 { margin: 0; font-size: 15px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--doux); font-weight: 600; }
+  .sur { margin: 6px 0 0; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--doux); }
+  .ville { position: relative; }
+  .ville input[type='text'] {
+    width: 100%; min-height: 64px; padding: 0 16px; border: 1.5px solid var(--trait); border-radius: 14px;
+    font: 600 22px 'Inter', system-ui, sans-serif; color: var(--encre); background: #fff;
+  }
+  .ville input[type='text']:focus { border-color: var(--encre); }
+  .suggestions {
+    position: absolute; z-index: 5; left: 0; right: 0; top: 70px; margin: 0; padding: 6px; list-style: none;
+    background: #fff; border: 1px solid var(--trait); border-radius: 14px; box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
+  }
+  .suggestions :global(button) {
+    display: block; width: 100%; min-height: 48px; padding: 10px 12px; border: 0; border-radius: 10px; background: none;
+    text-align: left; font: 500 15px 'Inter', system-ui, sans-serif; color: var(--encre); cursor: pointer;
+  }
+  .suggestions :global(small) { display: block; font-weight: 400; font-size: 13px; color: var(--doux); }
+  .suggestions :global(button:is(:hover, :focus-visible)) { background: var(--fond-doux); }
+  .info { display: flex; align-items: center; gap: 6px; margin: 8px 2px 0; font-size: 13px; color: var(--doux); }
+  .coche { display: inline-grid; color: var(--encre); }
+  .coche[hidden] { display: none; }
+  .changer { margin-left: auto; padding: 4px 10px; border: 1px solid var(--trait); border-radius: 999px; background: #fff; color: var(--encre); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+  .changer[hidden] { display: none; }
+  /* min-width: 0 : sinon un <fieldset> refuse d'être plus étroit que son contenu et élargit toute la page */
+  .pli { border: 1.5px solid var(--trait); border-radius: 14px; padding: 0 14px; }
+  .pli summary { min-height: 52px; display: flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+  .pli summary small { font-weight: 400; color: var(--doux); }
+  .pli[open] { padding-bottom: 14px; }
+  textarea { width: 100%; padding: 12px; border: 1.5px solid var(--trait); border-radius: 12px; font: 400 16px/1.5 'Inter', system-ui, sans-serif; resize: vertical; }
+  .note-photos { margin: 0; font-size: 13px; color: var(--doux); }
+  .compteur { margin: 4px 0 0; text-align: right; font-size: 13px; color: var(--doux); }
+  .apercu { padding: 14px 16px 14px 20px; border-left: 3px solid var(--accent); border-radius: 0 14px 14px 0; background: var(--fond-doux); }
+  .apercu p { margin: 0; }
+  .apercu-date { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); font-weight: 600; }
+  .apercu-ville { margin-top: 4px !important; font-size: 22px; font-weight: 700; }
+  .apercu-trajet { margin-top: 4px !important; font-size: 13px; color: var(--doux); }
+  .apercu-recit { margin-top: 8px !important; color: var(--texte); white-space: pre-line; }
+  .bouton.publier { background: var(--accent); font-size: 18px; } /* .bouton.publier l'emporte sur le style commun .admin .bouton */
+  .bouton.publier:disabled { opacity: 0.6; }
+</style>

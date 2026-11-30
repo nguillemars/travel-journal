@@ -1,0 +1,105 @@
+---
+// Budget · Règles apprises (spec §3 et §6 « Règles », B19) : « ce commerçant → cette catégorie » (ou Transfert, Exclu),
+// avec modifier et supprimer. Modifier réécrit les lignes classées par la règle ou pas encore classées ; supprimer les
+// renvoie dans À classer. Les lignes classées à la main ne bougent jamais.
+import DialogueConfirmation from '../../../components/admin/DialogueConfirmation.astro';
+import { chargerRegles, modifierRegle, supprimerRegle } from '../../../db/budget-regles';
+import Budget from '../../../layouts/Budget.astro';
+import { PAGE_CONNEXION } from '../../../lib/acces';
+import { CATEGORIES_PAYS, CATEGORIES_VOYAGE, COULEURS_CATEGORIE, estChoix, LIBELLES_CATEGORIE, type Categorie } from '../../../lib/budget/categories';
+import { lireIdentifiant } from '../../../lib/identifiants';
+import { accesBudget } from '../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+let erreur: string | null = null;
+if (Astro.request.method === 'POST') {
+  const formulaire = await Astro.request.formData().catch(() => new FormData());
+  const id = lireIdentifiant(String(formulaire.get('id') ?? ''));
+  const action = String(formulaire.get('action') ?? '');
+  const valeur = String(formulaire.get('valeur') ?? '');
+  if (id !== null && action === 'modifier' && estChoix(valeur) && (await modifierRegle(id, valeur))) {
+    return Astro.redirect('/admin/budget/regles?fait=modifiee', 303);
+  }
+  if (id !== null && action === 'supprimer' && (await supprimerRegle(id))) return Astro.redirect('/admin/budget/regles?fait=supprimee', 303);
+  erreur = 'Action impossible (règle introuvable ?).';
+}
+
+const regles = await chargerRegles();
+const MESSAGES: Record<string, string> = { modifiee: 'Règle modifiée : ses lignes suivent.', supprimee: 'Règle supprimée : ses lignes sont retournées dans À classer.' };
+const message = MESSAGES[Astro.url.searchParams.get('fait') ?? ''] ?? null;
+const cible = (r: { statut: string; categorie: Categorie | null }) => (r.statut === 'depense' && r.categorie ? LIBELLES_CATEGORIE[r.categorie] : r.statut === 'transfert' ? 'Transfert' : 'Exclu');
+---
+
+<Budget titre="Règles apprises" onglet="plus">
+  <a class="budget-retour" href="/admin/budget/plus">‹ Plus</a>
+  <h1>Règles apprises</h1>
+  <p class="budget-doux">Elles naissent de la réponse « à chaque fois » dans À classer, ou d’une correction depuis le Tableau.</p>
+  {message && <p class="annonce" role="status">{message}</p>}
+  {erreur && <p class="erreur" role="alert">{erreur}</p>}
+
+  {regles.length === 0 ? (
+    <p class="vide">Aucune règle pour l’instant.</p>
+  ) : (
+    <ul class="regles">
+      {regles.map((r) => (
+        <li>
+          <p class="ligne1">
+            <b class="commercant">{r.commercant}</b>
+            <span class="cible">{r.categorie && r.statut === 'depense' && <span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[r.categorie]}`} />}{cible(r)}</span>
+          </p>
+          <p class="budget-doux">{r.nbLignes} ligne{r.nbLignes > 1 ? 's' : ''} classée{r.nbLignes > 1 ? 's' : ''} par cette règle</p>
+          <details>
+            <summary>Modifier</summary>
+            <form method="post" class="modifier">
+              <input type="hidden" name="action" value="modifier" /><input type="hidden" name="id" value={r.id} />
+              <label><span class="visuellement-cache">Nouvelle catégorie</span>
+                <select name="valeur">
+                  {[...CATEGORIES_PAYS, ...CATEGORIES_VOYAGE].map((c) => <option value={c} selected={r.statut === 'depense' && r.categorie === c}>{LIBELLES_CATEGORIE[c]}</option>)}
+                  <option value="transfert" selected={r.statut === 'transfert'}>Transfert</option>
+                  <option value="exclu" selected={r.statut === 'exclu'}>Exclu</option>
+                </select>
+              </label>
+              <button class="bouton" type="submit">Enregistrer</button>
+            </form>
+            <form method="post" data-supprimer={r.commercant}>
+              <input type="hidden" name="action" value="supprimer" /><input type="hidden" name="id" value={r.id} />
+              <button class="bouton secondaire danger" type="submit">Supprimer la règle</button>
+            </form>
+          </details>
+        </li>
+      ))}
+    </ul>
+  )}
+  <DialogueConfirmation />
+</Budget>
+
+<script>
+  import { demanderConfirmation } from '../../../scripts/confirmation';
+
+  document.querySelectorAll<HTMLFormElement>('form[data-supprimer]').forEach((formulaire) =>
+    formulaire.addEventListener('submit', async (ev) => {
+      if (formulaire.dataset.confirme) return;
+      ev.preventDefault();
+      if (!(await demanderConfirmation(`Supprimer la règle « ${formulaire.dataset.supprimer} » ? Ses lignes retourneront dans À classer.`))) return;
+      formulaire.dataset.confirme = '1';
+      formulaire.requestSubmit();
+    }),
+  );
+</script>
+
+<style>
+  .vide { margin: 20px 0 0; padding: 14px; border-radius: 12px; background: var(--fond-doux); font-size: 14px; }
+  .regles { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
+  .regles li { padding: 12px 14px; border: 1.5px solid var(--trait); border-radius: 14px; background: #fff; }
+  .regles p { margin: 0; }
+  .ligne1 { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .commercant { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+  .cible { display: inline-flex; flex: none; align-items: center; gap: 6px; font-size: 14px; }
+  details summary { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; list-style: none; }
+  details summary::-webkit-details-marker { display: none; }
+  .modifier { display: grid; gap: 10px; margin-bottom: 10px; }
+  .modifier select { width: 100%; min-height: 44px; padding: 0 10px; border: 1.5px solid var(--trait); border-radius: 12px; background: #fff; font: 16px 'Inter', system-ui, sans-serif; color: var(--encre); }
+  .danger { color: var(--erreur) !important; }
+</style>

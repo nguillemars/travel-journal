@@ -1,0 +1,69 @@
+---
+// Ligne « [horloge] 13:56 heure locale · [soleil] 12° Ensoleillé » de la dernière étape.
+// L'heure est calculée une première fois par le serveur (rien ne clignote au chargement),
+// puis le navigateur la tient à jour et ajoute la météo d'Open-Meteo.
+import Clock from '@lucide/astro/icons/clock';
+import { heureLocale } from '../../lib/meteo';
+import IconesMeteo from './IconesMeteo.astro';
+
+interface Props {
+  latitude: number;
+  longitude: number;
+  fuseau: string;
+}
+const { latitude, longitude, fuseau } = Astro.props;
+---
+
+<p class="heure-meteo" data-heure-meteo data-lat={latitude} data-lng={longitude} data-fuseau={fuseau}>
+  <span class="morceau">
+    <Clock size={15} stroke-width={1.75} aria-hidden="true" class="icone" />
+    <span><b data-heure>{heureLocale(fuseau)}</b> heure locale</span>
+  </span>
+  <span class="morceau" data-meteo hidden>
+    <span class="sep" aria-hidden="true">·</span>
+    <span data-meteo-icone class="icone-meteo"></span>
+    <span><b data-meteo-temp></b> <span data-meteo-libelle></span></span>
+  </span>
+</p>
+<IconesMeteo />
+
+<script>
+  import { brancherHeureEtMeteo } from '../../lib/meteo';
+
+  document.querySelectorAll<HTMLElement>('[data-heure-meteo]').forEach((el) => {
+    brancherHeureEtMeteo(el, Number(el.dataset.lat), Number(el.dataset.lng), el.dataset.fuseau!);
+  });
+</script>
+
+<style>
+  .heure-meteo {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin: 0 0 12px;
+    font-size: 14px;
+    color: var(--doux);
+  }
+  .morceau {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .morceau[hidden] {
+    display: none;
+  }
+  b {
+    color: var(--encre);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .icone-meteo {
+    display: inline-grid;
+    color: var(--doux);
+  }
+  .icone-meteo :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
+</style>

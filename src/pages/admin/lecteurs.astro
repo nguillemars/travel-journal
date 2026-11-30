@@ -1,0 +1,196 @@
+---
+// Page « Lecteurs » de l'administration (Q77 à Q81) : demandes à accepter ou refuser, invitations, accès en cours
+// (retirer, renvoyer un lien), accès refusés ou retirés, visites récentes. Page protégée par le middleware.
+import { env } from 'cloudflare:workers';
+import { accepter, effacer, inviter, listeDesLecteurs, refuser, renvoyerLien, retirer } from '../../db/lecteurs';
+import { chargerParcours } from '../../db/requetes';
+import Admin from '../../layouts/Admin.astro';
+import { carnetPrive, PAGE_CONNEXION } from '../../lib/acces';
+import { lireIdentifiant } from '../../lib/identifiants';
+import { lireDemandeAcces, PRENOM_MAX } from '../../lib/lecteurs';
+
+// Deuxième verrou (en plus du middleware) : sans propriétaire connecté, on renvoie vers la connexion
+if (!Astro.locals.proprietaire) return Astro.redirect(PAGE_CONNEXION, 303);
+
+let erreursInvitation: { prenom?: string; email?: string } = {};
+let valeursInvitation = { prenom: '', email: '' };
+
+if (Astro.request.method === 'POST') {
+  const formulaire = await Astro.request.formData().catch(() => new FormData());
+  const action = String(formulaire.get('action') ?? '');
+  if (action === 'inviter') {
+    const lu = lireDemandeAcces(formulaire);
+    if (lu.ok) {
+      const invite = await inviter(lu.prenom, lu.email);
+      return Astro.redirect(`/admin/lecteurs?fait=invite&id=${invite.id}`, 303);
+    }
+    erreursInvitation = lu.erreurs;
+    valeursInvitation = lu.valeurs;
+  } else {
+    const id = lireIdentifiant(String(formulaire.get('id') ?? ''));
+    const actions = { accepter, refuser, retirer, renvoyer: renvoyerLien, effacer } as const;
+    const faire = actions[action as keyof typeof actions];
+    if (id !== null && faire) {
+      // Rien de fait (lecteur introuvable, ou plus accepté pour « Renvoyer ») : pas de message trompeur
+      const lecteur = await faire(id);
+      return Astro.redirect(lecteur ? `/admin/lecteurs?fait=${action}&id=${id}` : '/admin/lecteurs', 303);
+    }
+  }
+}
+
+const { tous, visitesRecentes } = await listeDesLecteurs();
+const enAttente = tous.filter((l) => l.statut === 'en-attente');
+const acceptes = tous.filter((l) => l.statut === 'accepte');
+const anciens = tous.filter((l) => l.statut === 'refuse' || l.statut === 'retire');
+const prive = carnetPrive(env.CARNET_PRIVE);
+
+// Dates à l'heure de l'étape en cours (là où se trouve le propriétaire)
+const { derniere } = await chargerParcours();
+const fuseau = derniere?.fuseau ?? 'Europe/Paris';
+const date = (d: Date | null) => (d ? new Intl.DateTimeFormat('fr-FR', { timeZone: fuseau, day: 'numeric', month: 'short' }).format(d) : '');
+const dateHeure = (d: Date) => new Intl.DateTimeFormat('fr-FR', { timeZone: fuseau, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(d);
+
+// Message après une action : l'adresse ne porte que le NUMÉRO du lecteur, le prénom vient de la base
+// (un lien bricolé ne peut pas afficher n'importe quoi). Effacé : il n'est plus en base, message sans prénom.
+const fait = Astro.url.searchParams.get('fait');
+const qui = tous.find((l) => String(l.id) === Astro.url.searchParams.get('id'))?.prenom ?? '';
+const MESSAGES: Record<string, string> = {
+  invite: `${qui} est invité : son lien d'accès est parti par e-mail.`,
+  accepter: `${qui} est accepté : son lien d'accès est parti par e-mail.`,
+  refuser: `Demande de ${qui} refusée.`,
+  retirer: `Accès de ${qui} retiré (effet immédiat).`,
+  renvoyer: `Nouveau lien envoyé à ${qui}.`,
+};
+const message = fait === 'effacer' ? 'Lecteur effacé (avec ses visites).' : fait && qui ? MESSAGES[fait] : null;
+---
+
+<Admin titre="Lecteurs">
+  <div class="entete">
+    <h1>Lecteurs</h1>
+    <a class="retour" href="/admin">Mes étapes</a>
+  </div>
+  {message && <p class="annonce" role="status">{message}</p>}
+
+  <p class:list={['etat', { prive }]}>
+    {prive
+      ? '🔒 Le carnet est privé : seuls les lecteurs acceptés (et toi) le voient.'
+      : '🔓 Le carnet est encore ouvert à tous. Invite ta famille ci-dessous, puis demande à Claude de le rendre privé (réglage CARNET_PRIVE).'}
+  </p>
+
+  <section>
+    <h2>Demandes en attente {enAttente.length > 0 && <span class="pastille">{enAttente.length}</span>}</h2>
+    {enAttente.length === 0 ? <p class="vide">Aucune demande pour l'instant.</p> : (
+      <ul class="liste">
+        {enAttente.map((l) => (
+          <li>
+            <div class="infos"><p class="nom">{l.prenom}</p><p class="details">{l.email} · demandé le {date(l.demandeLe)}</p></div>
+            <div class="actions">
+              <form method="post"><input type="hidden" name="id" value={l.id} /><button name="action" value="accepter" class="principal">Accepter</button></form>
+              <form method="post"><input type="hidden" name="id" value={l.id} /><button name="action" value="refuser">Refuser</button></form>
+            </div>
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+
+  <section>
+    <h2>Inviter quelqu'un</h2>
+    <form method="post" class="inviter" data-garder-saisie>
+      <input type="hidden" name="action" value="inviter" />
+      <label>Prénom <input name="prenom" type="text" required maxlength={PRENOM_MAX} value={valeursInvitation.prenom} /></label>
+      {erreursInvitation.prenom && <p class="erreur">{erreursInvitation.prenom}</p>}
+      <label>Adresse e-mail <input name="email" type="email" inputmode="email" required value={valeursInvitation.email} /></label>
+      {erreursInvitation.email && <p class="erreur">{erreursInvitation.email}</p>}
+      <button class="principal">Inviter (le lien part par e-mail)</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Ont accès <small>{acceptes.length}</small></h2>
+    {acceptes.length === 0 ? <p class="vide">Personne pour l'instant.</p> : (
+      <ul class="liste">
+        {acceptes.map((l) => (
+          <li>
+            <div class="infos">
+              <p class="nom">{l.prenom}</p>
+              <p class="details">{l.email}</p>
+              <p class="details">
+                {l.accesJusquau ? `Accès jusqu'au ${date(l.accesJusquau)}` : 'Lien envoyé, pas encore ouvert'}
+                {' · '}{l.nbVisites > 0 ? `${l.nbVisites} visite${l.nbVisites > 1 ? 's' : ''}, la dernière le ${date(l.derniereVisite)}` : 'aucune visite'}
+              </p>
+            </div>
+            <div class="actions">
+              <form method="post"><input type="hidden" name="id" value={l.id} /><button name="action" value="renvoyer">Renvoyer un lien</button></form>
+              <form method="post"><input type="hidden" name="id" value={l.id} /><button name="action" value="retirer" data-confirmer={`Retirer l'accès de ${l.prenom} ?`}>Retirer</button></form>
+            </div>
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+
+  {anciens.length > 0 && (
+    <section>
+      <h2>Refusés ou retirés</h2>
+      <ul class="liste">
+        {anciens.map((l) => (
+          <li>
+            <div class="infos"><p class="nom">{l.prenom}</p><p class="details">{l.email} · {l.statut === 'refuse' ? 'refusé' : 'accès retiré'} le {date(l.decideLe)}</p></div>
+            <div class="actions">
+              <form method="post"><input type="hidden" name="id" value={l.id} /><button name="action" value="accepter">Accepter</button></form>
+              <form method="post"><input type="hidden" name="id" value={l.id} /><button name="action" value="effacer" data-confirmer={`Effacer ${l.prenom} et ses visites ?`}>Effacer</button></form>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )}
+
+  <section>
+    <h2>Visites récentes</h2>
+    {visitesRecentes.length === 0 ? <p class="vide">Aucune visite pour l'instant (elles sont notées quand le carnet est privé).</p> : (
+      <ul class="visites">
+        {visitesRecentes.map((v) => <li><b>{v.prenom}</b> · {dateHeure(v.le)}</li>)}
+      </ul>
+    )}
+  </section>
+</Admin>
+
+<script>
+  import '../../scripts/rafraichir-au-retour'; // nouvelles demandes visibles en revenant dans l'application (Q83)
+
+  // Une question avant de retirer un accès ou d'effacer un lecteur
+  document.querySelectorAll<HTMLButtonElement>('[data-confirmer]').forEach((bouton) =>
+    bouton.addEventListener('click', (ev) => {
+      if (!confirm(bouton.dataset.confirmer!)) ev.preventDefault();
+    }),
+  );
+</script>
+
+<style>
+  .entete { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  .entete h1 { margin: 0; }
+  .retour { color: var(--doux); font-size: 15px; }
+  .etat { margin: 0 0 20px; padding: 12px 14px; border-radius: 12px; background: var(--erreur-fond); font-size: 14px; line-height: 1.45; }
+  .etat.prive { background: var(--fond-doux); }
+  section { margin-bottom: 28px; }
+  h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 18px; }
+  h2 small { font-size: 14px; font-weight: 400; color: var(--doux); }
+  .pastille { min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 13px; text-align: center; }
+  .vide { margin: 0; color: var(--doux); font-size: 14px; }
+  .liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .liste li { display: grid; gap: 10px; padding: 14px 16px; border: 1.5px solid var(--trait); border-radius: 16px; background: #fff; }
+  .nom { margin: 0; font-size: 17px; font-weight: 700; }
+  .details { margin: 2px 0 0; font-size: 13px; color: var(--doux); overflow-wrap: anywhere; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .actions form { margin: 0; }
+  button { min-height: 44px; padding: 0 14px; border: 1.5px solid var(--trait); border-radius: 999px; background: #fff; color: var(--encre); font: 600 14px 'Inter', system-ui, sans-serif; cursor: pointer; }
+  button.principal { border-color: var(--encre); background: var(--encre); color: #fff; }
+  .inviter { display: grid; gap: 8px; }
+  .inviter label { display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
+  .inviter input { min-height: 46px; padding: 0 12px; border: 1.5px solid var(--trait); border-radius: 12px; font: 400 16px 'Inter', system-ui, sans-serif; }
+  .inviter button { margin-top: 6px; min-height: 48px; }
+  .erreur { margin: 0; font-size: 13px; color: var(--erreur); }
+  .visites { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+</style>

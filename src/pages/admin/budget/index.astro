@@ -1,0 +1,135 @@
+---
+// Budget · Tableau (spec §3 « Tableau », variante A du prototype) : le total du voyage, les pays l'un sous l'autre
+// (barre, nuits, moyenne par nuit, catégories dépliables), le budget du voyage, le compteur
+// « facturé en € », et la carte « Engagé pour la suite » (réservations à venir, MB2). Les chiffres sont calculés par
+// src/lib/budget/tableau.ts (testé).
+import CarteEngage from '../../../components/budget/CarteEngage.astro';
+import Drapeau from '../../../components/carnet/Drapeau.astro';
+import { chargerLignes, contexteBudget, recalculerTauxEnAttente } from '../../../db/budget';
+import { chargerAVenir, recalculerEstimations } from '../../../db/budget-reservations';
+import Budget from '../../../layouts/Budget.astro';
+import { PAGE_CONNEXION } from '../../../lib/acces';
+import { COULEURS_CATEGORIE, LIBELLES_CATEGORIE } from '../../../lib/budget/categories';
+import { euros } from '../../../lib/budget/montants';
+import { estCodePays } from '../../../lib/budget/devises';
+import { totalEngage } from '../../../lib/budget/reservations';
+import { adresseListe, calculerTableau } from '../../../lib/budget/tableau';
+import { jour } from '../../../lib/parcours';
+import { accesBudget } from '../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+// Les saisies « taux en attente » sont recalculées à chaque ouverture (spec §6)
+await recalculerTauxEnAttente();
+const [{ parcours, voyage, aujourdhui }, lignes] = await Promise.all([contexteBudget(), chargerLignes()]);
+const t = calculerTableau(lignes, voyage, aujourdhui);
+// Engagé pour la suite : la somme des réservations à venir, hors totaux (B17)
+await recalculerEstimations(aujourdhui);
+const engage = totalEngage(await chargerAVenir());
+
+const maxPays = Math.max(1, ...t.pays.map((p) => p.total));
+const pluriel = (n: number, mot: string) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+const depuis = parcours.depart?.dateDebut ?? voyage.sejours[0]?.debut;
+const vide = lignes.length === 0;
+---
+
+<Budget titre="Budget" onglet="tableau">
+  <a class="budget-retour" href="/admin">‹ Mes étapes</a>
+  <h1>Budget</h1>
+  <p class="grand">{euros(t.total)}</p>
+  <p class="budget-doux">
+    {depuis && `depuis le ${jour(depuis)} · `}{pluriel(t.nuits, 'nuit')} · {euros(t.totalPays)} dans les pays + {euros(t.voyage.total)} de budget du voyage
+  </p>
+
+  <CarteEngage engage={engage} lien="/admin/budget/reservations" />
+
+  {(t.tauxEnAttente > 0 || t.aClasser > 0) && (
+    <ul class="mentions">
+      {t.tauxEnAttente > 0 && <li>{pluriel(t.tauxEnAttente, 'saisie')} en attente du taux de change : hors totaux, recalculée{t.tauxEnAttente > 1 ? 's' : ''} à la prochaine ouverture.</li>}
+      {t.aClasser > 0 && <li><a href="/admin/budget/a-classer">{pluriel(t.aClasser, 'ligne')} à classer</a> : hors totaux.</li>}
+    </ul>
+  )}
+
+  {vide && <p class="vide">Aucune dépense pour l’instant. Touche <a href="/admin/budget/saisir">Saisir</a> pour ajouter la première.</p>}
+
+  <h2 class="budget-section">Par pays</h2>
+  <ul class="liste-pays">
+    {t.pays.map((p) => (
+      <li>
+        <details open={p.enCours}>
+          <summary>
+            <span class="ligne1">
+              <span class="nom">{p.nom}{estCodePays(p.cle) && <Drapeau code={p.cle} pays={p.nom} />}{p.enCours && <em>en cours</em>}</span>
+              <strong>{euros(p.total)}</strong>
+            </span>
+            <span class="barre"><i style={`width:${(p.total / maxPays) * 100}%`} /></span>
+            <span class="budget-doux">{pluriel(p.nuits, 'nuit')}{p.parNuit !== null && ` · ${euros(p.parNuit)} par nuit${p.shopping > 0 ? ' hors shopping' : ''}`}</span>
+          </summary>
+          {p.categories.length === 0 ? (
+            <p class="budget-doux sans">Aucune dépense dans ce pays.</p>
+          ) : (
+            <ul class="cats">
+              {p.categories.map((c) => (
+                <li>
+                  <a href={adresseListe(p.cle, c.categorie)}>
+                    <span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[c.categorie]}`} />
+                    <span class="libelle">{LIBELLES_CATEGORIE[c.categorie]}</span>
+                    <span class="mini"><i style={`width:${(c.total / p.categories[0].total) * 100}%;background:${COULEURS_CATEGORIE[c.categorie]}`} /></span>
+                    <b>{euros(c.total)}</b>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
+      </li>
+    ))}
+  </ul>
+
+  <h2 class="budget-section">Budget du voyage <small>hors pays</small></h2>
+  <ul class="voyage">
+    {t.voyage.categories.map((c) => (
+      <li>
+        <a href={adresseListe('voyage', c.categorie)}>
+          <span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[c.categorie]}`} />
+          <span class="libelle">{LIBELLES_CATEGORIE[c.categorie]}</span>
+          <b>{euros(c.total)}</b>
+        </a>
+      </li>
+    ))}
+  </ul>
+
+  {t.factureEnEur > 0 && <p class="budget-doux compteur">{pluriel(t.factureEnEur, 'achat')} facturé{t.factureEnEur > 1 ? 's' : ''} en € à l’étranger</p>}
+</Budget>
+
+<script>
+  import '../../../scripts/rafraichir-au-retour'; // à jour en revenant dans l'application (Q83)
+</script>
+
+<style>
+  .grand { margin: 10px 0 4px; font-size: 40px; font-weight: 700; letter-spacing: -0.03em; }
+  .mentions a { color: inherit; font-weight: 700; }
+  .mentions { margin: 14px 0 0; padding: 10px 12px 10px 28px; border-radius: 12px; background: #fffbeb; color: #92400e; font-size: 13px; line-height: 1.45; }
+  .vide { margin: 20px 0 0; padding: 14px; border-radius: 12px; background: var(--fond-doux); font-size: 14px; }
+  .vide a { color: var(--accent); font-weight: 600; }
+  .liste-pays, .cats, .voyage { list-style: none; margin: 0; padding: 0; }
+  .liste-pays > li { border-bottom: 1px solid var(--trait); }
+  .liste-pays summary { display: block; padding: 14px 0; cursor: pointer; list-style: none; -webkit-tap-highlight-color: transparent; }
+  .liste-pays summary::-webkit-details-marker { display: none; }
+  .ligne1 { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+  .ligne1 .nom { min-width: 0; }
+  .ligne1 strong { margin-left: auto; white-space: nowrap; }
+  em { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--accent-halo); color: var(--accent); font: 600 11px 'Inter', sans-serif; font-style: normal; vertical-align: middle; }
+  .barre { display: block; height: 8px; margin: 8px 0 6px; border-radius: 4px; background: #f1f5f9; overflow: hidden; }
+  .barre i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+  .sans { padding: 0 0 14px; }
+  .cats { padding: 0 0 10px; }
+  .cats a { display: grid; grid-template-columns: 10px 1fr 60px auto; align-items: center; gap: 10px; min-height: 44px; color: var(--encre); font-size: 14px; text-decoration: none; }
+  .cats b, .voyage b { min-width: 64px; font-weight: 600; text-align: right; white-space: nowrap; }
+  .mini { height: 6px; border-radius: 3px; background: #f1f5f9; overflow: hidden; }
+  .mini i { display: block; height: 100%; }
+  .voyage li { border-bottom: 1px solid var(--trait); }
+  .voyage a { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 10px; min-height: 48px; color: var(--encre); font-size: 15px; text-decoration: none; }
+  .compteur { margin-top: 20px; text-align: center; }
+</style>

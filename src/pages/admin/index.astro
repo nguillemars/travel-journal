@@ -1,0 +1,191 @@
+---
+// Tableau de bord de l'administration (protégé par le middleware) : la liste des étapes,
+// de la plus récente à la plus ancienne, avec « modifier » et « supprimer ». Le départ est en bas, non supprimable.
+import Plus from '@lucide/astro/icons/plus';
+import ChevronRight from '@lucide/astro/icons/chevron-right';
+import Users from '@lucide/astro/icons/users';
+import Wallet from '@lucide/astro/icons/wallet';
+import Trash from '@lucide/astro/icons/trash';
+import DialogueConfirmation from '../../components/admin/DialogueConfirmation.astro';
+import Drapeau from '../../components/carnet/Drapeau.astro';
+import IconeTransport from '../../components/carnet/IconeTransport.astro';
+import type { RaisonRefus } from '../../db/ecritures-etapes';
+import { chargerParcours } from '../../db/requetes';
+import { nbDemandesEnAttente } from '../../db/lecteurs';
+import Admin from '../../layouts/Admin.astro';
+import { jour, periode } from '../../lib/parcours';
+import { PAGE_CONNEXION } from '../../lib/acces';
+import { nombrePhotos } from '../../lib/photos';
+
+// Deuxième verrou (en plus du middleware) : sans propriétaire connecté, on renvoie vers la connexion
+if (!Astro.locals.proprietaire) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const { depart, etapes } = await chargerParcours();
+const recentes = [...etapes].reverse();
+// Demandes d'accès en attente (Q77) : affichées en pastille sur le lien « Lecteurs »
+const demandesEnAttente = await nbDemandesEnAttente();
+
+// Message après une action. L'adresse ne porte que le NUMÉRO de l'étape : le nom vient de la base,
+// pour qu'un lien bricolé (« ?modifiee=texte au choix ») ne puisse pas afficher n'importe quoi.
+const parametre = (nom: string) => Astro.url.searchParams.get(nom);
+const villeDe = (id: string | null) => {
+  if (!id) return null;
+  if (depart && String(depart.id) === id) return 'Le départ';
+  return etapes.find((e) => String(e.id) === id)?.ville ?? null;
+};
+const estUnRetour = (id: string | null) => etapes.some((e) => String(e.id) === id && e.retourDe);
+// Nombre de retours d'un lieu (Q73) : supprimer le lieu les supprime aussi
+const retoursDe = (id: number) => etapes.filter((e) => e.retourDe === id).length;
+const ajoutee = villeDe(parametre('ajoutee'));
+const retourAjoute = estUnRetour(parametre('ajoutee'));
+const modifiee = villeDe(parametre('modifiee'));
+// Une étape supprimée n'existe plus en base : on n'affiche que son nom, raccourci, comme simple rappel
+const supprimee = parametre('supprimee')?.slice(0, 60);
+const confirmation = ajoutee
+  ? retourAjoute ? `Retour à ${ajoutee} ajouté.` : `${ajoutee} a été ajoutée.`
+  : modifiee
+    ? `${modifiee}\u00a0: modifications enregistrées.`
+    : supprimee
+      ? `${supprimee} a été supprimée.`
+      : null;
+const MESSAGES_REFUS: Record<RaisonRefus, string> = {
+  'depart-protege': 'Le départ ne peut pas être supprimé\u00a0: il est l’origine du parcours.',
+  'depart-date-seulement': 'Le départ ne se modifie que pour sa date.',
+  introuvable: 'Cette étape n’existe pas (ou plus).',
+  'retour-impossible': 'On ne peut revenir qu’à un lieu déjà visité (pas au départ ni à un autre retour).',
+};
+const raison = Astro.url.searchParams.get('erreur');
+const erreur = raison && raison in MESSAGES_REFUS ? MESSAGES_REFUS[raison as RaisonRefus] : null;
+---
+
+<Admin titre="Mes étapes">
+  <div class="entete">
+    <h1>Mes étapes</h1>
+    <a class="nouvelle" href="/admin/etapes/nouvelle"><Plus size={18} aria-hidden="true" /> Nouvelle</a>
+  </div>
+
+  <a class="lien-rubrique" href="/admin/lecteurs">
+    <Users size={20} aria-hidden="true" />
+    <span>Lecteurs</span>
+    {demandesEnAttente > 0 && <span class="pastille">{demandesEnAttente} demande{demandesEnAttente > 1 ? 's' : ''} en attente</span>}
+    <ChevronRight size={18} aria-hidden="true" class="fleche" />
+  </a>
+  {/* Budget (B12) : la barre ne montre AUCUN chiffre, ils restent dans /admin/budget */}
+  <a class="lien-rubrique" href="/admin/budget">
+    <Wallet size={20} aria-hidden="true" />
+    <span>Budget</span>
+    <ChevronRight size={18} aria-hidden="true" class="fleche" />
+  </a>
+
+  {confirmation && <p class="annonce" role="status">{confirmation}</p>}
+  {erreur && <p class="erreur" role="alert">{erreur}</p>}
+
+  <ul class="liste">
+    {recentes.map((etape) => (
+      <li>
+        <div class="infos">
+          <p class="ville">{etape.ville}<Drapeau code={etape.codePays} pays={etape.pays} />{etape.retourDe && <span class="retour">retour</span>}</p>
+          <p class="details">
+            <IconeTransport transport={etape.transport} />
+            {/* Un retour (Q73) n'a pas de photos à lui : elles sont sur le lieu d'origine */}
+            <span>{periode(etape)}{!etape.retourDe && ` · ${nombrePhotos(etape.photos.length)}`}</span>
+          </p>
+        </div>
+        <div class="actions">
+          <a class="modifier" href={`/admin/etapes/${etape.id}`}>Modifier</a>
+          <button type="button" class="supprimer" data-supprimer={etape.id} data-ville={etape.retourDe ? `le retour à ${etape.ville}` : etape.ville} data-photos={etape.photos.length} data-retours={retoursDe(etape.id)} aria-label={etape.retourDe ? `Supprimer le retour à ${etape.ville}` : `Supprimer ${etape.ville}`}>
+            <Trash size={18} aria-hidden="true" />
+          </button>
+        </div>
+      </li>
+    ))}
+    {depart && (
+      <li class="depart">
+        <div class="infos">
+          <p class="ville">Départ · {depart.ville}<Drapeau code={depart.codePays} pays={depart.pays} /></p>
+          <p class="details"><IconeTransport transport="depart" /><span>{jour(depart.dateDebut)} · origine du parcours</span></p>
+        </div>
+        {/* Le départ se modifie (sa date seulement, Q59) mais ne se supprime pas */}
+        <div class="actions">
+          <a class="modifier" href={`/admin/etapes/${depart.id}`}>Modifier</a>
+        </div>
+      </li>
+    )}
+  </ul>
+
+  <form method="post" action="/admin/deconnexion" class="deconnexion" data-deconnexion>
+    <button class="bouton secondaire" type="submit">Me déconnecter</button>
+  </form>
+
+  {/* Confirmation avant suppression, puis envoi de ce formulaire caché vers l'adresse de suppression */}
+  <DialogueConfirmation />
+  <form method="post" data-formulaire-suppression hidden></form>
+</Admin>
+
+<script>
+  import '../../scripts/rafraichir-au-retour'; // à jour en revenant dans l'application (Q83)
+  import { nombrePhotos } from '../../lib/photos';
+  import { demanderConfirmation } from '../../scripts/confirmation';
+
+  import { enAttente, viderFile } from '../../scripts/file-envoi';
+  import { nombreEnAttente, viderFile as viderSaisies } from '../../scripts/file-saisies';
+
+  // Déconnexion : s'il reste des photos (Q75) ou des dépenses (budget, MB3) en attente sur le téléphone, on demande s'il
+  // faut les effacer (téléphone prêté ou perdu). Sinon elles repartiront à la prochaine connexion.
+  const deconnexion = document.querySelector<HTMLFormElement>('[data-deconnexion]')!;
+  deconnexion.addEventListener('submit', async (ev) => {
+    if (deconnexion.dataset.confirme) return;
+    ev.preventDefault();
+    const n = (await enAttente().catch(() => [])).length;
+    const d = await nombreEnAttente().catch(() => 0);
+    const quoi = [n > 0 ? `${n} photo${n > 1 ? 's' : ''}` : '', d > 0 ? `${d} dépense${d > 1 ? 's' : ''}` : ''].filter(Boolean).join(' et ');
+    if (quoi && confirm(`${quoi} attend${n + d > 1 ? 'ent' : ''} encore sur ce téléphone. Les effacer en te déconnectant\u00a0? (Sinon, elles repartiront à ta prochaine connexion.)`)) {
+      await viderFile().catch(() => {});
+      await viderSaisies().catch(() => {});
+    }
+    deconnexion.dataset.confirme = '1';
+    deconnexion.requestSubmit();
+  });
+
+  const formulaire = document.querySelector<HTMLFormElement>('[data-formulaire-suppression]')!;
+
+  document.querySelectorAll<HTMLButtonElement>('[data-supprimer]').forEach((bouton) =>
+    bouton.addEventListener('click', async () => {
+      const nbPhotos = Number(bouton.dataset.photos);
+      const nbRetours = Number(bouton.dataset.retours);
+      // Ce qui part avec l'étape : ses photos, et ses retours (Q73)
+      const avec = [nbPhotos > 0 ? `ses ${nombrePhotos(nbPhotos)}` : '', nbRetours > 0 ? (nbRetours > 1 ? `ses ${nbRetours} retours` : 'son retour') : ''].filter(Boolean).join(' et ');
+      // \u00a0 : espace insécable avant « ? » (typographie française : le « ? » ne passe pas seul à la ligne)
+      const question = `Supprimer ${bouton.dataset.ville}${avec ? ` et ${avec}` : ''}\u00a0?`;
+      if (!(await demanderConfirmation(question))) return;
+      formulaire.action = `/admin/etapes/${bouton.dataset.supprimer}/supprimer`;
+      formulaire.submit();
+    }),
+  );
+</script>
+
+<style>
+  .entete { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  .entete h1 { margin: 0; }
+  .lien-rubrique { display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 0 0 10px; padding: 0 14px; border: 1.5px solid var(--trait); border-radius: 14px; background: #fff; color: var(--encre); font-weight: 600; text-decoration: none; }
+  .lien-rubrique .fleche { margin-left: auto; color: var(--doux); }
+  .lien-rubrique .pastille { padding: 2px 9px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; }
+  .nouvelle {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 16px;
+    border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none;
+  }
+  .liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .liste li {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 14px 14px 16px; border: 1.5px solid var(--trait); border-radius: 16px; background: #fff;
+  }
+  .liste li.depart { background: var(--fond-doux); border-style: dashed; }
+  .infos { min-width: 0; }
+  .ville { margin: 0; font-size: 18px; font-weight: 700; }
+  .retour { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--fond-doux); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--doux); vertical-align: middle; }
+  .details { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font-size: 13px; color: var(--doux); }
+  .actions { display: flex; align-items: center; gap: 6px; flex: none; }
+  .modifier { min-height: 44px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 12px; border: 1.5px solid var(--trait); color: var(--encre); font-size: 14px; font-weight: 600; text-decoration: none; }
+  .supprimer { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: var(--erreur-fond); color: var(--erreur); cursor: pointer; }
+  .deconnexion { margin-top: 32px; }
+</style>

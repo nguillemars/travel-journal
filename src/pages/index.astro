@@ -1,0 +1,424 @@
+---
+// Accueil du carnet (design D « Globe + frise ») :
+// en haut le globe avec le parcours depuis Paris et un point lumineux sur la dernière étape,
+// en dessous la frise des étapes, de la plus récente à la plus ancienne.
+import Drapeau from '../components/carnet/Drapeau.astro';
+import HeureMeteo from '../components/carnet/HeureMeteo.astro';
+import LigneTrajet from '../components/carnet/LigneTrajet.astro';
+import { chargerParcours } from '../db/requetes';
+import Base from '../layouts/Base.astro';
+import { TITRE_CARNET } from '../lib/carnet';
+import { friseDuParcours, km, libelleSejours, lieuDe, periode } from '../lib/parcours';
+import type { DonneesGlobe } from '../scripts/globe';
+
+const parcours = await chargerParcours();
+const { depart, etapes, derniere, stats } = parcours;
+// La frise : un lieu revisité (Q73) n'apparaît qu'une fois, à la place de son dernier séjour, avec tous ses séjours
+const frise = friseDuParcours(parcours);
+
+// Ce que le globe doit savoir, et rien de plus (pas de récit ni de photos dans le JSON envoyé au navigateur)
+const suite = [...(depart ? [depart] : []), ...etapes];
+const donneesGlobe: DonneesGlobe = {
+  points: suite
+    // Un point par lieu : ni les retours (Q73), ni le lieu de la dernière étape (il a son repère lumineux)
+    .filter((e) => !e.retourDe && (!derniere || e.id !== lieuDe(derniere)))
+    .map((e) => ({ lat: e.latitude, lng: e.longitude, depart: e.estDepart })),
+  arcs: etapes
+    .filter((e) => e.trajet)
+    .map((e) => ({
+      startLat: e.trajet!.depuis.latitude,
+      startLng: e.trajet!.depuis.longitude,
+      endLat: e.latitude,
+      endLng: e.longitude,
+      aerien: e.transport === 'avion',
+    })),
+  derniere: derniere && { ville: derniere.ville, lat: derniere.latitude, lng: derniere.longitude },
+};
+
+---
+
+<Base titre={TITRE_CARNET}>
+  <header class="entete">
+    <p class="sur">Carnet de voyage</p>
+    <h1>{TITRE_CARNET}</h1>
+    {stats.etapes > 0 && (
+      <p class="stats">
+        Jour {stats.jours} · {stats.etapes} étape{stats.etapes > 1 && 's'} · {stats.pays} pays · {km(stats.km)}
+      </p>
+    )}
+  </header>
+
+  {/* Globe de la page, sans plein écran (Q84) : fixe sur téléphone, il tourne à la souris sur ordinateur */}
+  <div class="globe-cadre">
+    <div class="globe" data-globe={JSON.stringify(donneesGlobe)}></div>
+  </div>
+
+  <main>
+    {etapes.length === 0 && <p class="vide">Le voyage n'a pas encore commencé.</p>}
+
+    <ol class="frise">
+      {frise.map((entree) => {
+        // Séjour plus ancien d'un lieu revisité (Q73, affichage Q76) : à sa place, présenté comme les autres étapes
+        // (« 15 nov. → 20 nov. », Kanazawa, Japon), avec son trajet d'arrivée : chaque trajet de la frise relie
+        // ainsi deux lieux nommés. Photos et récit : sur l'entrée du lieu, plus haut (son dernier séjour).
+        if (entree.type === 'sejour-precedent') {
+          const o = entree.origine;
+          return (
+            <li class="etape sejour-precedent">
+              <span class="point" aria-hidden="true"></span>
+              <article>
+                <p class="date">{periode(entree.sejour)}</p>
+                <h2>
+                  <a href={`/etapes/${entree.slug}`}>{entree.ville}<span>, {o.pays}<Drapeau code={o.codePays} pays={o.pays} /></span></a>
+                </h2>
+                {entree.sejour.dateFinAffichee && (
+                  <p class="meteo-sejour" data-meteo-sejour data-lat={o.latitude} data-lng={o.longitude} data-debut={entree.sejour.dateDebut} data-fin={entree.sejour.dateFinAffichee} hidden>
+                    Météo <b data-meteo-sejour-temperatures></b>
+                  </p>
+                )}
+              </article>
+              {entree.trajet && <div class="entre"><LigneTrajet trajet={entree.trajet} surFrise /></div>}
+            </li>
+          );
+        }
+        const { etape: e, sejours, actuelle } = entree;
+        return (
+          <li class:list={['etape', { actuelle }]}>
+            <span class="point" aria-hidden="true"></span>
+            <article>
+              <p class="date">
+                {actuelle && <span class="pastille"><i></i>En ce moment</span>}
+                {actuelle && ' · '}
+                {libelleSejours(sejours)}
+              </p>
+              <h2>
+                <a href={`/etapes/${e.slug}`}>{e.ville}<span>, {e.pays}<Drapeau code={e.codePays} pays={e.pays} /></span></a>
+              </h2>
+              {/* Étape passée : la météo du séjour (le plus récent, pour un lieu revisité), remplie par le navigateur */}
+              {!actuelle && e.dateFinAffichee && (
+                <p class="meteo-sejour" data-meteo-sejour data-lat={e.latitude} data-lng={e.longitude} data-debut={e.dateDebut} data-fin={e.dateFinAffichee} hidden>
+                  Météo <b data-meteo-sejour-temperatures></b>
+                </p>
+              )}
+              {actuelle && <HeureMeteo latitude={e.latitude} longitude={e.longitude} fuseau={e.fuseau} />}
+              {e.recit && <p class="recit">{e.recit}</p>}
+              {e.photos.length > 0 && (
+                <div class="photos">
+                  {e.photos.slice(0, 6).map((p) => (
+                    <a href={`/etapes/${e.slug}`} tabindex="-1">
+                      <img src={`/photos/${p.cleMiniature ?? p.cleR2}`} width={p.largeur} height={p.hauteur} alt="" loading="lazy" decoding="async" />
+                    </a>
+                  ))}
+                </div>
+              )}
+            </article>
+            {e.trajet && <div class="entre"><LigneTrajet trajet={e.trajet} surFrise /></div>}
+          </li>
+        );
+      })}
+
+      {depart && (
+        <li class="etape depart">
+          <LigneTrajet depart={depart} surFrise />
+        </li>
+      )}
+    </ol>
+  </main>
+</Base>
+
+<script>
+  import { chargerMeteoSejour } from '../lib/meteo';
+
+  // Le programme du globe (bibliothèque 3D, environ 530 Ko) est chargé APRÈS le reste de la page :
+  // le titre et la frise s'affichent tout de suite, le globe apparaît juste après.
+  const cadre = document.querySelector<HTMLElement>('.globe-cadre');
+  if (cadre) import('../scripts/globe').then(({ initialiserGlobe }) => initialiserGlobe(cadre));
+
+  // Météo de chaque séjour passé : « Météo 1° → 15° » (rien ne s'affiche si le service ne répond pas)
+  document.querySelectorAll<HTMLElement>('[data-meteo-sejour]').forEach(async (bloc) => {
+    const { lat, lng, debut, fin } = bloc.dataset;
+    const resume = await chargerMeteoSejour(Number(lat), Number(lng), debut!, fin!);
+    if (!resume) return;
+    bloc.querySelector('[data-meteo-sejour-temperatures]')!.textContent = `${resume.min}° → ${resume.max}°`;
+    bloc.title = `Températures pendant le séjour : de ${resume.min}° à ${resume.max}°`;
+    bloc.hidden = false;
+  });
+</script>
+
+<style>
+  .entete,
+  main {
+    max-width: 640px;
+    margin: 0 auto;
+    padding-inline: 20px;
+  }
+  .entete {
+    padding-top: 24px;
+  }
+  main {
+    padding-bottom: 96px;
+  }
+  .sur {
+    margin: 0;
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--doux);
+  }
+  h1 {
+    margin: 6px 0 4px;
+    font-size: clamp(28px, 7vw, 40px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .stats {
+    margin: 0;
+    font-size: 14px;
+    color: var(--doux);
+  }
+
+  /* Globe compact, entièrement visible sur mobile */
+  .globe {
+    width: 100%;
+    max-width: 520px;
+    aspect-ratio: 1 / 0.85;
+    max-height: 42dvh;
+    margin: 0 auto;
+    /* Le globe ignore le doigt : le geste fait défiler la page (indispensable sur mobile) */
+    pointer-events: none;
+  }
+
+  .globe-cadre {
+    position: relative;
+    max-width: 520px;
+    margin: 0 auto;
+  }
+  /* Sur la page, le globe est zoomé sur la région de la dernière étape et déborde de son cadre :
+     un fondu en haut et en bas évite une coupure nette (effet « fenêtre » sur la carte) */
+  .globe-cadre .globe {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14%, #000 86%, transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 14%, #000 86%, transparent);
+  }
+
+  /* Repère de la dernière étape, créé par le script du globe (d'où :global) */
+  :global(.globe-repere) {
+    position: relative;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
+  :global(.globe-lumiere) {
+    position: absolute;
+    left: -7px;
+    top: -7px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px #fff, 0 0 16px 6px rgba(244, 63, 94, 0.55);
+  }
+  :global(.globe-lumiere)::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    border: 2px solid rgba(244, 63, 94, 0.7);
+    animation: onde 1.8s ease-out infinite;
+  }
+  @keyframes onde {
+    from { transform: scale(1); opacity: 1; }
+    to { transform: scale(3.2); opacity: 0; }
+  }
+  :global(.globe-etiquette) {
+    position: absolute;
+    left: 16px;
+    top: -18px;
+    white-space: nowrap;
+    padding: 6px 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.12);
+    font: 500 12px/1.3 'Inter', system-ui, sans-serif;
+    color: var(--encre);
+  }
+  :global(.globe-etiquette strong) { font-size: 13px; }
+
+  .vide {
+    color: var(--doux);
+    text-align: center;
+  }
+
+  /* Frise : une ligne verticale, un point par étape */
+  .frise {
+    list-style: none;
+    margin: 0;
+    padding: 8px 0 0 24px;
+    position: relative;
+  }
+  .frise::before {
+    content: '';
+    position: absolute;
+    left: 5px;
+    top: 16px;
+    bottom: 12px; /* la ligne s'arrête au point du départ */
+    width: 2px;
+    background: var(--trait);
+  }
+  .etape {
+    position: relative;
+  }
+  .point {
+    position: absolute;
+    left: -24px;
+    top: 4px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--encre);
+    border: 3px solid #fff;
+    box-shadow: 0 0 0 1px var(--trait);
+  }
+  .actuelle .point {
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(244, 63, 94, 0.2), 0 0 12px 2px rgba(244, 63, 94, 0.45);
+  }
+  .date {
+    margin: 0;
+    font-size: 12px;
+    color: var(--doux);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .pastille {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .pastille i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: clignote 1.6s infinite;
+  }
+  @keyframes clignote { 50% { opacity: 0.3; } }
+  h2 {
+    margin: 4px 0 8px;
+    font-size: 22px;
+    letter-spacing: -0.01em;
+  }
+  h2 a { text-decoration: none; }
+  h2 span {
+    font-weight: 400;
+    color: var(--doux);
+    font-size: 16px;
+  }
+  .recit {
+    margin: 0 0 12px;
+    line-height: 1.55;
+    color: var(--texte);
+    white-space: pre-line; /* garde les retours à la ligne du récit */
+  }
+  .photos {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    margin-right: -20px;
+    padding-right: 20px;
+    scrollbar-width: none;
+  }
+  .photos a {
+    flex: 0 0 62%;
+    scroll-snap-align: start;
+  }
+  .photos img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    border-radius: 14px;
+    background: #f3f4f6;
+  }
+  /* Météo d'un séjour passé : petite étiquette discrète sous le nom de l'étape */
+  .meteo-sejour {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    margin: 2px 0 10px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--fond-doux);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: 0.02em;
+    color: var(--doux);
+  }
+  .meteo-sejour[hidden] {
+    display: none;
+  }
+  .meteo-sejour b {
+    font-weight: 600;
+    color: var(--encre);
+    font-variant-numeric: tabular-nums;
+  }
+  .entre {
+    margin: 18px 0 22px;
+  }
+
+  /* ===== Ordinateur (≥ 1024 px) : le globe en haut à gauche, le détail à droite, l'ensemble centré, tout en blanc =====
+     (prototype prototype/globe, M5 du 20/11)
+     ┌ marge ┬──── globe (~55 %) ────┬ espace ┬── détail (~45 %) ──┬ marge ┐
+     Le bloc centré fait --largeur (1320 px au plus) ; le globe reste en place pendant que le détail défile. */
+  @media (min-width: 1024px) {
+    :root {
+      --largeur: min(100vw - 64px, 1320px);
+      --marge: calc((100vw - var(--largeur)) / 2);
+      --espace: clamp(48px, 6vw, 112px); /* entre le globe et le texte : le globe n'est jamais rogné */
+      --colonne-globe: calc(var(--largeur) * 0.55 - var(--espace));
+    }
+    body {
+      background: #fff;
+    }
+    .globe-cadre {
+      position: fixed;
+      top: 40px;
+      left: var(--marge);
+      width: var(--colonne-globe);
+      height: min(var(--colonne-globe), 100vh - 80px);
+      max-width: none;
+      margin: 0;
+    }
+    .globe-cadre .globe {
+      width: 100%;
+      max-width: none;
+      height: 100%;
+      max-height: none;
+      margin: 0;
+      aspect-ratio: auto;
+      pointer-events: auto; /* tourne à la souris */
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+    .entete,
+    main {
+      width: calc(var(--largeur) * 0.45);
+      max-width: none;
+      margin: 0 0 0 calc(var(--marge) + var(--largeur) * 0.55);
+      padding-inline: 0 24px;
+    }
+    .entete {
+      padding-top: 64px;
+      padding-bottom: 20px;
+    }
+    main {
+      padding-top: 8px;
+      padding-bottom: 80px;
+      font-size: 1.06rem;
+    }
+  }
+</style>

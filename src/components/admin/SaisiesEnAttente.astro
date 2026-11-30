@@ -1,0 +1,63 @@
+---
+// Saisie sans réseau (budget, MB3 ; spec §6 « Saisie hors ligne »), sur toutes les pages de l'administration :
+//  - enregistre le service worker (public/sw-admin.js, portée /admin) : sans réseau, l'application affiche le formulaire
+//    de saisie vide au lieu de l'erreur de l'iPhone ;
+//  - demande au téléphone de ne pas effacer ses données s'il manque de place (navigator.storage.persist) ;
+//  - envoie les dépenses gardées sur le téléphone (src/scripts/file-saisies.ts) et l'annonce dans un bandeau :
+//    un nombre seulement, jamais un montant. Sur la page de connexion, le bandeau se tait.
+import { PAGE_CONNEXION } from '../../lib/acces';
+---
+
+<div class="saisies-attente" data-saisies-attente role="status" hidden>
+  <p data-attente hidden><span data-texte></span>
+    <button type="button" data-relancer hidden>Réessayer</button>
+    <a href={PAGE_CONNEXION} data-reconnexion hidden>Me reconnecter</a>
+  </p>
+  <p data-refusees hidden><span data-texte-refusees></span> <button type="button" data-retirer>Retirer</button></p>
+</div>
+
+<script>
+  import { PAGE_CONNEXION } from '../../lib/acces';
+  import { demarrer, lancer, retirerRefusees, suivre } from '../../scripts/file-saisies';
+
+  // Le service worker : portée /admin (l'application s'ouvre sur /admin). Il ne garde que le formulaire vide.
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-admin.js', { scope: '/admin' }).catch(() => console.warn('budget:service-worker-refuse'));
+  navigator.storage?.persist?.().catch(() => {});
+
+  const banniere = document.querySelector<HTMLElement>('[data-saisies-attente]');
+  if (banniere && location.pathname !== PAGE_CONNEXION) {
+    const blocAttente = banniere.querySelector<HTMLElement>('[data-attente]')!;
+    const texte = banniere.querySelector<HTMLElement>('[data-texte]')!;
+    const relancer = banniere.querySelector<HTMLButtonElement>('[data-relancer]')!;
+    const reconnexion = banniere.querySelector<HTMLAnchorElement>('[data-reconnexion]')!;
+    const blocRefusees = banniere.querySelector<HTMLElement>('[data-refusees]')!;
+    const texteRefusees = banniere.querySelector<HTMLElement>('[data-texte-refusees]')!;
+    const boutonRetirer = banniere.querySelector<HTMLButtonElement>('[data-retirer]')!;
+    const pluriel = (n: number, mot: string) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+
+    suivre((e) => {
+      blocAttente.hidden = e.enAttente === 0;
+      const gardees = `${pluriel(e.enAttente, 'dépense')} gardée${e.enAttente > 1 ? 's' : ''} sur le téléphone`;
+      // Même phrase que le formulaire hors ligne (spec §3) : « Pas de réseau · N dépenses gardées sur le téléphone »
+      texte.textContent = e.pause === 'reseau' ? `💶 Pas de réseau · ${gardees}` : `💶 ${gardees}${e.enMarche ? ' · envoi en cours…' : e.pause === 'connexion' ? ' · session expirée' : ''}`;
+      relancer.hidden = e.pause !== 'reseau';
+      reconnexion.hidden = e.pause !== 'connexion';
+      blocRefusees.hidden = e.refusees === 0;
+      texteRefusees.textContent = `⚠️ ${pluriel(e.refusees, 'dépense')} refusée${e.refusees > 1 ? 's' : ''} par le serveur : à ressaisir`;
+      banniere.hidden = blocAttente.hidden && blocRefusees.hidden;
+    });
+    relancer.addEventListener('click', () => void lancer());
+    boutonRetirer.addEventListener('click', () => {
+      if (confirm('Retirer du téléphone les dépenses refusées ?')) void retirerRefusees();
+    });
+    demarrer();
+  }
+</script>
+
+<style>
+  .saisies-attente { margin: 0 0 16px; padding: 10px 14px; border-radius: 14px; background: #fef9c3; font-size: 14px; }
+  .saisies-attente p { margin: 0; }
+  .saisies-attente p + p { margin-top: 6px; }
+  .saisies-attente button, .saisies-attente a { margin-left: 6px; color: var(--encre); font: 600 14px 'Inter', system-ui, sans-serif; }
+  .saisies-attente button { min-height: 36px; padding: 0 10px; border: 1.5px solid var(--trait); border-radius: 10px; background: #fff; cursor: pointer; }
+</style>

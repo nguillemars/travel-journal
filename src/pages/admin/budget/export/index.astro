@@ -1,0 +1,49 @@
+---
+// Budget · Export (spec §3 « Export », B9, MB2) : un fichier CSV, une ligne par dépense, pour les bilans dans le chat Claude.
+// Transferts et exclus en option. Le fichier est fabriqué à la demande (export/fichier), téléchargé, jamais stocké.
+import { chargerLignes, contexteBudget } from '../../../../db/budget';
+import Budget from '../../../../layouts/Budget.astro';
+import { PAGE_CONNEXION } from '../../../../lib/acces';
+import { fileAClasser } from '../../../../lib/budget/classement';
+import { COLONNES } from '../../../../lib/budget/export';
+import { accesBudget } from '../../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const [{ voyage }, lignes] = await Promise.all([contexteBudget(), chargerLignes()]);
+const depenses = lignes.filter((l) => l.statut === 'depense').length;
+const autres = lignes.filter((l) => l.statut === 'transfert' || l.statut === 'exclu').length;
+const sansStatut = lignes.filter((l) => l.statut === null).length;
+const aClasser = fileAClasser(lignes, voyage).length;
+---
+
+<Budget titre="Export" onglet="plus">
+  <a class="budget-retour" href="/admin/budget/plus">‹ Plus</a>
+  <h1>Export</h1>
+  <p class="budget-doux">Un fichier CSV pour un tableur ou pour un bilan dans le chat Claude : une ligne par dépense, dates AAAA-MM-JJ, décimales avec un point. Il est fabriqué maintenant et n’est gardé nulle part.</p>
+
+  <form method="get" action="/admin/budget/export/fichier" class="formulaire">
+    <p class="compte"><strong>{depenses}</strong> dépense{depenses > 1 ? 's' : ''}</p>
+    <label class="option">
+      <input type="checkbox" name="tout" value="1" />
+      <span>Ajouter les transferts et les lignes exclues <small>({autres})</small></span>
+    </label>
+    {sansStatut > 0 && <p class="budget-doux">{sansStatut} ligne{sansStatut > 1 ? 's' : ''} pas encore classée{sansStatut > 1 ? 's' : ''} ne {sansStatut > 1 ? 'sont' : 'est'} pas dans le fichier : <a href="/admin/budget/a-classer">À classer</a>.</p>}
+    {aClasser > sansStatut && <p class="budget-doux">Certaines dépenses n’ont pas encore de pays sûr : elles sont dans le fichier, colonne « pays » vide.</p>}
+    <button class="bouton" type="submit">Télécharger le fichier</button>
+  </form>
+
+  <h2 class="budget-section">Colonnes</h2>
+  <p class="budget-doux colonnes">{COLONNES.join(', ')}</p>
+</Budget>
+
+<style>
+  .formulaire { display: grid; gap: 14px; margin-top: 18px; padding: 14px; border: 1.5px solid var(--trait); border-radius: 16px; }
+  .compte { margin: 0; font-size: 15px; }
+  .compte strong { font-size: 24px; }
+  .option { display: flex; align-items: center; gap: 10px; min-height: 48px; font-size: 15px; cursor: pointer; }
+  .option input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+  .option small { color: var(--doux); }
+  .colonnes { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+</style>

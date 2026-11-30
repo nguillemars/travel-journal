@@ -1,0 +1,10 @@
+Type,Produit,Date de début,Date de fin,Description,Montant,Frais,Devise,État,Solde
+Paiement par carte,Valeur actuelle,2026-11-20 12:30:00,2026-11-21 08:00:00,Ramen Imaginaire 77,-12.40,0.00,EUR,TERMINÉ,487.60
+Paiement par carte,Valeur actuelle,2026-11-19 09:15:00,2026-11-21 09:00:00,Grab Fictif,-6.20,0.25,EUR,TERMINÉ,499.75
+DAB,Valeur actuelle,2026-11-21 10:00:00,2026-11-21 10:00:00,Retrait Banque Inventee 12,-60.00,2.00,EUR,TERMINÉ,425.60
+Ajout de fonds,Valeur actuelle,2026-11-18 08:00:00,2026-11-18 08:00:00,Recharge depuis compte *1234,500.00,0.00,EUR,TERMINÉ,506.20
+Virement,Valeur actuelle,2026-11-22 18:00:00,2026-11-22 18:00:00,Virement de Ami Fictif,20.00,0.00,EUR,TERMINÉ,445.60
+Change,Valeur actuelle,2026-11-22 19:00:00,2026-11-22 19:00:00,Change en JPY,-50.00,0.00,EUR,TERMINÉ,395.60
+Récompense,Valeur actuelle,2026-11-23 07:00:00,2026-11-23 07:00:00,"Bonus, fictif",1.00,0.00,EUR,TERMINÉ,396.60
+Paiement par carte,Valeur actuelle,2026-11-24 13:00:00,,Musee Invente,-8.00,0.00,EUR,EN ATTENTE,388.60
+Paiement par carte,Valeur actuelle,pas une date,2026-11-24 14:00:00,Ligne Cassee,-3.00,0.00,EUR,TERMINÉ,385.60

@@ -1,0 +1,265 @@
+<!doctype html>
+<!--
+  Budget · formulaire de saisie SANS RÉSEAU (MB3 ; spec docs/budget/spec-budget.md §3 « Saisir » et §6 « Saisie hors ligne »).
+  Gardé par le service worker (public/sw-admin.js) et affiché quand une page de l'administration ne se charge pas faute de
+  réseau. Fichier autonome (style et script dedans) : il ne contient AUCUNE donnée et n'en demande aucune au serveur.
+  La dépense est rangée sur le téléphone (IndexedDB) ; src/scripts/file-saisies.ts l'envoie dès que l'application revoit
+  le réseau. Noms partagés avec src/lib/budget/hors-ligne.ts, catégories et devises avec src/lib/budget/categories.ts et
+  devises.ts (un test vérifie qu'ils sont identiques).
+-->
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Saisir sans réseau · Carnet de voyage</title>
+  <style>
+    :root { --encre: #0f172a; --doux: #64748b; --trait: #e2e8f0; --fond-doux: #f8fafc; --accent: #e11d48; --accent-halo: rgba(225, 29, 72, 0.18); --attente: #fef9c3; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fff; color: var(--encre); font: 16px/1.45 system-ui, -apple-system, sans-serif; }
+    main { max-width: 420px; margin: 0 auto; padding: 48px 20px 120px; }
+    .sur { margin: 0 0 18px; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--doux); }
+    h1 { margin: 0 0 8px; font-size: 30px; letter-spacing: -0.02em; }
+    .bandeau { margin: 0 0 14px; padding: 12px 14px; border-radius: 14px; background: var(--attente); font-size: 15px; }
+    .bandeau button { margin-left: 6px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--encre); color: #fff; font: 600 14px system-ui, sans-serif; }
+    .message { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; padding: 12px 14px; border-radius: 14px; background: #ecfdf5; font-size: 15px; }
+    .message[hidden], .bandeau[hidden], .erreur[hidden] { display: none; }
+    .message button { flex: none; min-height: 40px; padding: 0 12px; border: 1.5px solid var(--trait); border-radius: 10px; background: #fff; font: 600 14px system-ui, sans-serif; }
+    .erreur { margin: 0 0 14px; padding: 12px 14px; border-radius: 14px; background: #fff1f2; color: #9f1239; font-size: 15px; }
+    .montant { display: flex; align-items: baseline; gap: 10px; padding: 14px 18px; border: 2px solid var(--accent); border-radius: 18px; }
+    .montant input { flex: 1; min-width: 0; border: 0; outline: 0; font: 700 52px system-ui, sans-serif; color: var(--encre); background: transparent; }
+    .montant span { color: var(--doux); font-weight: 700; font-size: 24px; }
+    fieldset { margin: 0; padding: 0; border: 0; }
+    .devises { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .devise { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1.5px solid var(--trait); border-radius: 999px; font-weight: 600; cursor: pointer; }
+    .devise input, .case input { position: absolute; opacity: 0; pointer-events: none; }
+    .devise:has(input:checked) { border-color: var(--encre); background: var(--encre); color: #fff; }
+    .devises select { min-height: 44px; padding: 0 10px; border: 1.5px solid var(--trait); border-radius: 999px; background: #fff; font: 600 15px system-ui, sans-serif; }
+    h2 { margin: 26px 0 8px; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--doux); }
+    .grille { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .case { position: relative; display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 10px 12px; border: 1.5px solid var(--trait); border-radius: 14px; cursor: pointer; font-size: 15px; }
+    .case:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-halo); font-weight: 700; }
+    .pastille { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+    .infos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+    label.champ { display: grid; gap: 4px; font-size: 13px; color: var(--doux); }
+    label.champ input { min-height: 44px; padding: 0 10px; border: 1.5px solid var(--trait); border-radius: 12px; font: 16px system-ui, sans-serif; color: var(--encre); background: #fff; }
+    .pays { display: grid; gap: 4px; font-size: 13px; color: var(--doux); }
+    .pays b { min-height: 44px; display: flex; align-items: center; color: var(--encre); font-size: 15px; font-weight: 600; }
+    .note { margin-top: 14px; }
+    .collant { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, #fff 30%); }
+    .collant button { display: block; width: 100%; max-width: 380px; margin: 0 auto; min-height: 56px; border: 0; border-radius: 16px; background: var(--accent); color: #fff; font: 700 18px system-ui, sans-serif; }
+    .collant button:disabled { opacity: 0.4; }
+    .doux { margin: 10px 0 0; color: var(--doux); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="sur">Carnet de voyage · budget · sans réseau</p>
+    <h1>Saisir</h1>
+    <p class="bandeau" data-bandeau role="status"></p>
+    <div class="message" data-message role="status" hidden><span data-message-texte></span><button type="button" data-annuler>Annuler</button></div>
+    <p class="erreur" data-erreur role="alert" hidden></p>
+
+    <form data-saisie novalidate>
+      <label class="montant"><input name="montant" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Montant" data-montant /><span data-devise-affichee>EUR</span></label>
+      <fieldset class="devises" data-devises><legend hidden>Devise</legend></fieldset>
+
+      <h2>Catégorie</h2>
+      <fieldset class="grille" data-categories><legend hidden>Catégorie</legend></fieldset>
+
+      <div class="infos">
+        <label class="champ">Date <input type="date" name="date" required data-date /></label>
+        <div class="pays">Pays <b data-pays>Déduit à l’envoi</b></div>
+      </div>
+      <label class="champ note">Note <input type="text" name="note" maxlength="200" placeholder="facultatif" autocomplete="off" /></label>
+      <p class="doux">Sans réseau, seul cet écran est disponible. La dépense est gardée sur le téléphone et partira toute seule au retour du réseau, application ouverte. Le taux de change sera celui du jour du paiement.</p>
+      <div class="collant"><button type="submit" disabled data-enregistrer>Garder sur le téléphone</button></div>
+    </form>
+  </main>
+
+  <script>
+    // Mêmes noms que src/lib/budget/hors-ligne.ts, src/lib/budget/categories.ts et devises.ts (vérifié par un test)
+    const BASE_SAISIES = 'carnet-budget';
+    const VERSION_BASE_SAISIES = 1;
+    const MAGASIN_SAISIES = 'saisies';
+    const CLE_SOUVENIR = 'carnet-budget-dernier';
+    const CATEGORIES = [
+      ['vie', 'Nourriture et vie sur place', '#f43f5e'],
+      ['transport', 'Transport', '#0ea5e9'],
+      ['hebergement', 'Hébergement', '#0f172a'],
+      ['shopping', 'Shopping', '#a855f7'],
+      ['voyage', 'Voyage (vols, assurance, eSIM)', '#1d4ed8'],
+    ];
+    const DEVISES = ['AUD', 'BND', 'CAD', 'CHF', 'CNY', 'EUR', 'FJD', 'GBP', 'HKD', 'IDR', 'INR', 'JPY', 'KHR', 'KRW', 'LAK', 'LKR', 'MMK', 'MNT', 'MOP', 'MVR', 'MYR', 'NPR', 'NZD', 'PHP', 'SGD', 'THB', 'TWD', 'USD', 'VND'];
+
+    const $ = (sel) => document.querySelector(sel);
+    const formulaire = $('[data-saisie]');
+    const montant = $('[data-montant]');
+    const deviseAffichee = $('[data-devise-affichee]');
+    const blocDevises = $('[data-devises]');
+    const blocCategories = $('[data-categories]');
+    const date = $('[data-date]');
+    const paysAffiche = $('[data-pays]');
+    const enregistrer = $('[data-enregistrer]');
+    const bandeau = $('[data-bandeau]');
+    const message = $('[data-message]');
+    const messageTexte = $('[data-message-texte]');
+    const annuler = $('[data-annuler]');
+    const erreur = $('[data-erreur]');
+
+    // Le dernier pays et la dernière devise retenus par le téléphone (jamais un montant ni une note), relus prudemment.
+    // Fonction pure, identique à lireSouvenir de src/lib/budget/hors-ligne.ts (un test les compare sur des exemples).
+    function lireSouvenir(texte) {
+      if (!texte || texte.length > 300) return null;
+      let v;
+      try { v = JSON.parse(texte); } catch { return null; }
+      const s = typeof v === 'object' && v !== null ? v : {};
+      const code = (x, n) => (typeof x === 'string' && new RegExp('^[A-Z]{' + n + '}$').test(x) ? x : null);
+      const devise = code(s.devise, 3);
+      if (!devise) return null;
+      const pays = s.pays === 'voyage' ? 'voyage' : code(s.pays, 2);
+      const nomPays = pays && typeof s.nomPays === 'string' && s.nomPays.length <= 60 ? s.nomPays : null;
+      return { pays, nomPays, devise, devisePays: code(s.devisePays, 3) };
+    }
+    // Un montant tapé est-il valable ? Fonction pure, même règle que lireMontant de src/lib/budget/montants.ts (comparée
+    // par un test) : au plus deux décimales, plus grand que zéro.
+    function montantValide(texte) {
+      if (typeof texte !== 'string') return false;
+      const nettoye = texte.replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
+      return /^\d{1,12}(\.\d{1,2})?$/.test(nettoye) && Number(nettoye) > 0;
+    }
+    let dernier = null;
+    try { dernier = lireSouvenir(localStorage.getItem(CLE_SOUVENIR)); } catch { dernier = null; }
+    const aujourdhui = () => new Date().toLocaleDateString('sv-SE'); // AAAA-MM-JJ, heure du téléphone
+    const demain = () => new Date(Date.now() + 86400000).toLocaleDateString('sv-SE'); // le serveur refuse au-delà
+
+    // Devises : la dernière, EUR, celle du dernier pays, USD, puis « Autre » (toutes les autres)
+    const rangee = [...new Set([dernier && dernier.devise, 'EUR', dernier && dernier.devisePays, 'USD'].filter(Boolean))];
+    rangee.forEach((d, i) => {
+      const etiquette = document.createElement('label');
+      etiquette.className = 'devise';
+      const bouton = document.createElement('input');
+      bouton.type = 'radio'; bouton.name = 'devise'; bouton.value = d; bouton.checked = i === 0;
+      etiquette.append(bouton, document.createTextNode(d));
+      blocDevises.appendChild(etiquette);
+    });
+    const autre = document.createElement('select');
+    autre.setAttribute('aria-label', 'Autre devise');
+    autre.appendChild(new Option('Autre…', ''));
+    DEVISES.filter((d) => !rangee.includes(d)).forEach((d) => autre.appendChild(new Option(d, d)));
+    blocDevises.appendChild(autre);
+
+    CATEGORIES.forEach(([valeur, libelle, couleur]) => {
+      const etiquette = document.createElement('label');
+      etiquette.className = 'case';
+      const bouton = document.createElement('input');
+      bouton.type = 'radio'; bouton.name = 'categorie'; bouton.value = valeur;
+      const pastille = document.createElement('span');
+      pastille.className = 'pastille'; pastille.style.background = couleur;
+      etiquette.append(bouton, pastille, document.createTextNode(libelle));
+      blocCategories.appendChild(etiquette);
+    });
+
+    const deviseChoisie = () => autre.value || (formulaire.querySelector('input[name=devise]:checked') || {}).value || 'EUR';
+    function miseAJour() {
+      const devise = deviseChoisie();
+      deviseAffichee.textContent = devise;
+      enregistrer.disabled = !formulaire.querySelector('input[name=categorie]:checked');
+      // Le pays partira seulement si la dépense est dans la devise du dernier pays (sinon le serveur le déduit)
+      const garde = dernier && dernier.pays && dernier.devisePays === devise;
+      paysAffiche.textContent = garde ? dernier.nomPays || dernier.pays : 'Déduit à l’envoi';
+    }
+    autre.addEventListener('change', () => { if (autre.value) formulaire.querySelectorAll('input[name=devise]').forEach((b) => { b.checked = false; }); miseAJour(); });
+    formulaire.addEventListener('change', (ev) => { if (ev.target.name === 'devise') autre.value = ''; miseAJour(); });
+    date.value = aujourdhui();
+    date.max = demain();
+    miseAJour();
+
+    // ---------- La base du téléphone ----------
+    function ouvrirBase() {
+      return new Promise((resolve, reject) => {
+        const demande = indexedDB.open(BASE_SAISIES, VERSION_BASE_SAISIES);
+        demande.onupgradeneeded = () => { if (!demande.result.objectStoreNames.contains(MAGASIN_SAISIES)) demande.result.createObjectStore(MAGASIN_SAISIES, { keyPath: 'cle' }); };
+        demande.onsuccess = () => resolve(demande.result);
+        demande.onerror = () => reject(demande.error);
+      });
+    }
+    async function operation(mode, faire) {
+      const base = await ouvrirBase();
+      return new Promise((resolve, reject) => {
+        const t = base.transaction(MAGASIN_SAISIES, mode);
+        const demande = faire(t.objectStore(MAGASIN_SAISIES));
+        t.oncomplete = () => { base.close(); resolve(demande.result); };
+        t.onabort = () => { base.close(); reject(t.error || new Error('Transaction annulée')); };
+      });
+    }
+    // Les dépenses vraiment en attente (ni refusées par le serveur, ni annulées)
+    const compter = () => operation('readonly', (m) => m.getAll()).then((liste) => liste.filter((s) => !s.refusee && !s.annulee).length);
+
+    async function afficherBandeau() {
+      const n = await compter().catch(() => 0);
+      const garde = n === 0 ? '' : ' · ' + n + (n > 1 ? ' dépenses gardées' : ' dépense gardée') + ' sur le téléphone';
+      bandeau.replaceChildren();
+      if (navigator.onLine) {
+        bandeau.append('Le réseau semble revenu' + garde + '. ');
+        const bouton = document.createElement('button');
+        bouton.type = 'button'; bouton.textContent = 'Revenir en ligne';
+        bouton.addEventListener('click', () => location.assign('/admin/budget/saisir'));
+        bandeau.appendChild(bouton);
+      } else {
+        bandeau.textContent = 'Pas de réseau' + garde + '.';
+      }
+    }
+    // Retour du réseau : si rien n'est en train d'être tapé, on revient tout de suite à l'application (la vraie page
+    // envoie alors les dépenses gardées) ; sinon, un bouton le propose.
+    window.addEventListener('online', () => {
+      if (montant.value.trim() === '' && !formulaire.note.value.trim()) location.assign('/admin/budget/saisir');
+      else afficherBandeau();
+    });
+    window.addEventListener('offline', afficherBandeau);
+    afficherBandeau();
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+    let derniereCle = null;
+    formulaire.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      erreur.hidden = true;
+      if (!montantValide(montant.value)) {
+        erreur.textContent = 'Indique un montant plus grand que zéro.'; erreur.hidden = false; montant.focus(); return;
+      }
+      if (date.value && date.value > demain()) {
+        erreur.textContent = 'La date ne peut pas être après demain.'; erreur.hidden = false; date.focus(); return;
+      }
+      const devise = deviseChoisie();
+      const saisie = {
+        cle: crypto.randomUUID(), montant: montant.value, devise, categorie: formulaire.querySelector('input[name=categorie]:checked').value,
+        date: date.value || aujourdhui(), paysPropose: dernier ? dernier.pays : null, devisePays: dernier ? dernier.devisePays : null,
+        note: formulaire.note.value.trim() || null, gardeeLe: Date.now(),
+      };
+      try {
+        await operation('readwrite', (m) => m.put(saisie));
+      } catch {
+        erreur.textContent = 'Impossible de garder la dépense sur le téléphone (plus de place ?).'; erreur.hidden = false; return;
+      }
+      derniereCle = saisie.cle;
+      messageTexte.textContent = 'Gardée sur le téléphone : elle partira au retour du réseau.';
+      message.hidden = false; annuler.hidden = false;
+      montant.value = ''; formulaire.note.value = '';
+      formulaire.querySelectorAll('input[name=categorie]').forEach((b) => { b.checked = false; });
+      miseAJour();
+      afficherBandeau();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    annuler.addEventListener('click', async () => {
+      if (!derniereCle) return;
+      // Marquée « annulée » plutôt qu'effacée : si l'application l'envoyait au même moment, elle saura la supprimer au serveur
+      const cle = derniereCle;
+      await operation('readwrite', (m) => { const l = m.get(cle); l.onsuccess = () => l.result && m.put(Object.assign(l.result, { annulee: true })); return l; }).catch(() => {});
+      derniereCle = null;
+      messageTexte.textContent = 'Dépense retirée du téléphone.';
+      annuler.hidden = true;
+      afficherBandeau();
+    });
+  </script>
+</body>
+</html>

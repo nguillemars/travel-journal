@@ -1,0 +1,57 @@
+---
+// Lien d'accès reçu par e-mail (Q77). Le lien n'est UTILISÉ qu'au toucher de « Ouvrir le carnet » (formulaire) :
+// certaines messageries « visitent » les liens pour les contrôler, ce qui gaspillerait un lien à usage unique.
+// Utilisé : le carnet s'ouvre pendant 120 jours sur cet appareil (cookie signé), sans mot de passe.
+import Base from '../../layouts/Base.astro';
+import { lecteurDuLien, utiliserLien } from '../../db/lecteurs';
+import { COOKIE_LECTEUR, PAGE_ACCES } from '../../lib/acces';
+import { TITRE_CARNET } from '../../lib/carnet';
+import { ACCES_JOURS } from '../../lib/lecteurs';
+
+const jeton = Astro.url.searchParams.get('jeton') ?? '';
+const jetonPlausible = /^[A-Za-z0-9_-]{43}$/.test(jeton);
+
+if (Astro.request.method === 'POST' && jetonPlausible) {
+  const acces = await utiliserLien(jeton);
+  if (acces) {
+    Astro.cookies.set(COOKIE_LECTEUR, acces.cookie, {
+      httpOnly: true, // invisible pour les scripts de la page
+      secure: import.meta.env.PROD, // https seulement, en ligne
+      sameSite: 'lax',
+      path: '/',
+      expires: new Date(acces.fin),
+    });
+    return Astro.redirect('/', 303);
+  }
+}
+const lecteur = jetonPlausible ? await lecteurDuLien(jeton) : null;
+---
+
+<Base titre={`Ouvrir le carnet · ${TITRE_CARNET}`}>
+  <main class="acces">
+    <p class="sur">Carnet de voyage</p>
+    <h1>{TITRE_CARNET}</h1>
+    {lecteur ? (
+      <form method="post">
+        <p>Bonjour <b>{lecteur.prenom}</b>, ton accès est prêt.</p>
+        <p class="aide">Le carnet s'ouvrira sur cet appareil pendant {ACCES_JOURS} jours.</p>
+        <button type="submit">Ouvrir le carnet</button>
+      </form>
+    ) : (
+      <div>
+        <p>Ce lien a expiré ou a déjà servi.</p>
+        <p class="aide">Redemande l'accès avec la même adresse e-mail&nbsp;: si tu as déjà été accepté, un nouveau lien partira aussitôt.</p>
+        <a class="bouton" href={PAGE_ACCES}>Redemander l'accès</a>
+      </div>
+    )}
+  </main>
+</Base>
+
+<style>
+  .acces { max-width: 440px; margin: 0 auto; padding: 56px 20px 80px; }
+  .sur { margin: 0; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--doux); }
+  h1 { margin: 6px 0 20px; font-size: 30px; line-height: 1.15; }
+  p { margin: 0 0 12px; line-height: 1.5; }
+  .aide { font-size: 14px; color: var(--doux); }
+  button, .bouton { display: flex; align-items: center; justify-content: center; width: 100%; margin-top: 16px; min-height: 52px; border: 0; border-radius: 14px; background: var(--encre); color: #fff; font: 600 16px 'Inter', system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+</style>

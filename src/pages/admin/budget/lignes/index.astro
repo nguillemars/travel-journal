@@ -1,0 +1,68 @@
+---
+// Budget · les lignes d'une catégorie dans un pays (ou le budget du voyage), ouvertes depuis le Tableau (spec §9 point 1).
+// Adresse : /admin/budget/lignes?pays=JP&categorie=courses. Un toucher sur une ligne ouvre sa carte.
+import Budget from '../../../../layouts/Budget.astro';
+import { chargerLignes, contexteBudget } from '../../../../db/budget';
+import { PAGE_CONNEXION } from '../../../../lib/acces';
+import { COULEURS_CATEGORIE, estCategorie, LIBELLES_CATEGORIE, LIBELLES_SOURCE } from '../../../../lib/budget/categories';
+import { euros, montantEnDevise } from '../../../../lib/budget/montants';
+import { cleAcceptee, nomDe } from '../../../../lib/budget/rattachement';
+import { lignesDeCategorie } from '../../../../lib/budget/tableau';
+import { jour } from '../../../../lib/parcours';
+import { accesBudget } from '../../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const [{ voyage }, toutes] = await Promise.all([contexteBudget(), chargerLignes()]);
+const pays = Astro.url.searchParams.get('pays');
+const categorie = Astro.url.searchParams.get('categorie');
+// Adresse bricolée : retour au Tableau. Pays accepté : budget du voyage, pays du carnet, ou code à 2 lettres (choisi à la main)
+if (!cleAcceptee(pays, voyage) || !estCategorie(categorie)) return Astro.redirect('/admin/budget', 303);
+
+const lignes = lignesDeCategorie(toutes, voyage, pays, categorie);
+const total = lignes.reduce((s, l) => s + (l.montantEur ?? 0), 0);
+const intitule = (l: (typeof lignes)[number]) => l.note || l.commercant || l.libelle || 'Saisie';
+const supprimee = Astro.url.searchParams.get('supprimee') === '1'; // retour après « Supprimer cette saisie »
+---
+
+<Budget titre={LIBELLES_CATEGORIE[categorie]} onglet={null}>
+  <a class="budget-retour" href="/admin/budget">‹ Tableau</a>
+  <h1 class="titre"><span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[categorie]}`} />{LIBELLES_CATEGORIE[categorie]}</h1>
+  {supprimee && <p class="annonce" role="status">Saisie supprimée.</p>}
+  <p class="budget-doux">{nomDe(pays, voyage)} · {euros(total, { auCentime: true })} · {lignes.length} ligne{lignes.length > 1 ? 's' : ''}</p>
+
+  {lignes.length === 0 ? (
+    <p class="vide">Aucune ligne ici.</p>
+  ) : (
+    <ul class="lignes">
+      {lignes.map((l) => (
+        <li>
+          <a href={`/admin/budget/lignes/${l.id}`}>
+            <span class="date">{jour(l.dateManuelle ?? l.dateAchat)}</span>
+            <span class="quoi">
+              <span class="intitule">{intitule(l)}</span>
+              <small>{LIBELLES_SOURCE[l.source]}{l.montantOrigine !== null && l.devise && l.devise !== 'EUR' && ` · ${montantEnDevise(l.montantOrigine, l.devise)}`}{l.factureEnEur && ' · facturé en €'}</small>
+            </span>
+            {l.montantEur === null ? <span class="attente">taux en attente</span> : <b>{euros(l.montantEur, { auCentime: true })}</b>}
+          </a>
+        </li>
+      ))}
+    </ul>
+  )}
+</Budget>
+
+<style>
+  .titre { display: flex; align-items: center; gap: 10px; }
+  .titre .pastille-cat { width: 14px; height: 14px; border-radius: 4px; }
+  .vide { margin: 20px 0 0; padding: 14px; border-radius: 12px; background: var(--fond-doux); font-size: 14px; }
+  .lignes { list-style: none; margin: 18px 0 0; padding: 0; }
+  .lignes li { border-bottom: 1px solid var(--trait); }
+  .lignes a { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 10px; min-height: 56px; padding: 8px 0; color: var(--encre); text-decoration: none; }
+  .date { color: var(--doux); font-size: 13px; }
+  .quoi { display: grid; min-width: 0; }
+  .intitule { overflow: hidden; font-size: 15px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .quoi small { color: var(--doux); font-size: 12px; }
+  b { font-weight: 600; white-space: nowrap; }
+  .attente { padding: 2px 8px; border-radius: 999px; background: #fffbeb; color: #92400e; font-size: 12px; font-weight: 600; white-space: nowrap; }
+</style>

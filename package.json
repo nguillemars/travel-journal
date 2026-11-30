@@ -1,0 +1,51 @@
+{
+  "name": "carnet-de-voyage",
+  "type": "module",
+  "version": "0.0.1",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro",
+    "generate-types": "wrangler types",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply carnet-de-voyage --local",
+    "db:migrate:remote": "wrangler d1 migrations apply carnet-de-voyage --remote",
+    "db:seed:local": "seed/charger.sh --local",
+    "db:seed:remote": "seed/charger.sh --remote",
+    "db:budget-test:local": "seed/budget-test.sh",
+    "deploy": "astro build && wrangler deploy",
+    "test": "node --test 'src/**/*.test.ts'",
+    "test:acces": "node scripts/verifier-acces-admin.mjs",
+    "check": "astro check",
+    "lint": "eslint .",
+    "verifier": "astro check && eslint . && npm test"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "^14.4.8",
+    "@lucide/astro": "1.68.0",
+    "astro": "^7.4.12",
+    "better-auth": "1.7.17",
+    "country-flag-icons": "1.6.20",
+    "drizzle-orm": "^0.45.4",
+    "globe.gl": "^2.46.2",
+    "maplibre-gl": "6.16.0",
+    "mermaid": "^12.3.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.6",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "10.14.0",
+    "eslint-plugin-astro": "3.2.1",
+    "globals": "17.14.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "wrangler": "^4.164.0"
+  }
+}

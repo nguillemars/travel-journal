@@ -1,0 +1,93 @@
+---
+// Nouvelle étape (page protégée par le middleware) : la fiche rapide, puis retour au tableau de bord.
+// Ou bien un RETOUR à un lieu déjà visité (Q73) : « Je reviens à… » ouvre une mini-fiche (date + transport).
+import CornerUpLeft from '@lucide/astro/icons/corner-up-left';
+import Drapeau from '../../../components/carnet/Drapeau.astro';
+import FicheEtape from '../../../components/admin/FicheEtape.astro';
+import FicheRetour from '../../../components/admin/FicheRetour.astro';
+import { creerEtape, creerRetour } from '../../../db/ecritures-etapes';
+import { chargerParcours } from '../../../db/requetes';
+import Admin from '../../../layouts/Admin.astro';
+import { ajouterJours, lireFicheEtape, lireRetour, type ErreursFiche, type ValeursFiche } from '../../../lib/fiche-etape';
+import { PAGE_CONNEXION } from '../../../lib/acces';
+import { lireIdentifiant } from '../../../lib/identifiants';
+import { dateDuJour, lieuDe, pointsDuParcours } from '../../../lib/parcours';
+
+// Deuxième verrou (en plus du middleware) : sans propriétaire connecté, on renvoie vers la connexion
+if (!Astro.locals.proprietaire) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const parcours = await chargerParcours();
+const { derniere, depart, etapes } = parcours;
+
+// Bornes de la date (Q60) : pas avant le départ ; pas après demain (marge pour les fuseaux horaires)
+const bornes = { min: depart?.dateDebut ?? null, max: ajouterJours(dateDuJour('UTC'), 1) };
+const aujourdhui = dateDuJour((derniere ?? depart)?.fuseau ?? 'Europe/Paris');
+
+// Les lieux où l'on peut revenir : les étapes d'origine (pas les retours), sauf celle où l'on se trouve déjà.
+// Du plus récent au plus ancien, pour trouver vite celui qu'on vient de quitter.
+const lieuxPossibles = etapes.filter((e) => !e.retourDe && (!derniere || e.id !== lieuDe(derniere))).reverse();
+const lieuDuRetour = lieuxPossibles.find((l) => l.id === lireIdentifiant(Astro.url.searchParams.get('retour') ?? undefined));
+
+// Par défaut : arrivée aujourd'hui, dans le fuseau de la dernière étape (là où se trouve le voyageur)
+let valeurs: ValeursFiche = { date: aujourdhui };
+let erreurs: ErreursFiche = {};
+let erreurGenerale = '';
+
+if (Astro.request.method === 'POST') {
+  const formulaire = await Astro.request.formData().catch(() => null);
+  if (!formulaire) {
+    erreurGenerale = 'Le formulaire n’a pas pu être lu. Réessaie.';
+  } else if (lieuDuRetour) {
+    // Le lieu est celui de la page ouverte (?retour=…) : un formulaire bricolé ne peut pas viser un autre lieu.
+    // Juste avant le retour, il faut avoir été ailleurs (le parcours à plat : le lieu de chaque séjour)
+    const sejours = etapes.map((e) => ({ lieu: lieuDe(e), date: e.dateDebut }));
+    const resultat = lireRetour(sejours, formulaire, [lieuDuRetour], bornes);
+    if (resultat.ok) {
+      const cree = await creerRetour(resultat.donnees);
+      return Astro.redirect(cree.ok ? `/admin?ajoutee=${cree.id}` : `/admin?erreur=${cree.raison}`, 303);
+    }
+    valeurs = resultat.valeurs;
+    erreurs = resultat.erreurs;
+  } else {
+    const resultat = lireFicheEtape(formulaire, bornes);
+    if (resultat.ok) {
+      const cree = await creerEtape(resultat.donnees);
+      // Direction la page de l'étape, section Photos : on peut ajouter les photos tout de suite (ou plus tard)
+      if (cree.ok) return Astro.redirect(`/admin/etapes/${cree.id}?publiee=1#photos`, 303);
+    } else {
+      // Erreur : on réaffiche la fiche avec ce qui a été saisi et un message par champ
+      valeurs = resultat.valeurs;
+      erreurs = resultat.erreurs;
+    }
+  }
+}
+---
+
+<Admin titre={lieuDuRetour ? `Retour à ${lieuDuRetour.ville}` : 'Nouvelle étape'}>
+  {lieuDuRetour ? (
+    <FicheRetour titre="Retour à un lieu déjà visité" bouton="Publier" lieu={lieuDuRetour} valeurs={valeurs} erreurs={erreurs} erreurGenerale={erreurGenerale} />
+  ) : (
+    <>
+      {lieuxPossibles.length > 0 && (
+        <details class="revenir">
+          <summary><CornerUpLeft size={18} aria-hidden="true" /> Je reviens à un lieu déjà visité</summary>
+          <ul>
+            {lieuxPossibles.map((l) => (
+              <li><a href={`/admin/etapes/nouvelle?retour=${l.id}`}>{l.ville}<span>, {l.pays}<Drapeau code={l.codePays} pays={l.pays} /></span></a></li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <FicheEtape titre="Nouvelle étape" bouton="Publier" valeurs={valeurs} erreurs={erreurs} erreurGenerale={erreurGenerale} points={pointsDuParcours(parcours)} idEdite={null} />
+    </>
+  )}
+</Admin>
+
+<style>
+  .revenir { margin-bottom: 20px; border: 1.5px solid var(--trait); border-radius: 14px; padding: 0 14px; }
+  .revenir summary { min-height: 52px; display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+  .revenir[open] { padding-bottom: 12px; }
+  .revenir ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .revenir a { display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 10px; background: var(--fond-doux); color: var(--encre); font-weight: 600; text-decoration: none; }
+  .revenir a span { font-weight: 400; color: var(--doux); }
+</style>

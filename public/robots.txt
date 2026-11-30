@@ -1,0 +1,3 @@
+# Carnet privé : aucun moteur de recherche ne doit l'indexer
+User-agent: *
+Disallow: /

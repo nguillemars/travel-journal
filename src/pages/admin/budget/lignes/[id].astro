@@ -1,0 +1,196 @@
+---
+// Budget · la carte d'une ligne (spec §3 « Tableau » et §9 point 1), ouverte depuis la liste d'une catégorie :
+// reclasser, rattacher à un autre pays ou une autre date, remplacer le montant en euros d'une saisie par celui
+// réellement débité, supprimer une saisie. Une ligne importée ne se supprime pas : on la passe en Exclu (spec §6).
+// Les actions sont des formulaires envoyés à cette même page (POST), puis retour à la carte avec un message.
+import DialogueConfirmation from '../../../../components/admin/DialogueConfirmation.astro';
+import FeuilleRegle from '../../../../components/budget/FeuilleRegle.astro';
+import Budget from '../../../../layouts/Budget.astro';
+import { chargerLigne, chargerLignes, contexteBudget, rattacherLigne, remplacerMontantEur, supprimerSaisie } from '../../../../db/budget';
+import { classerLigne } from '../../../../db/budget-regles';
+import { autresLignesDuCommercant } from '../../../../lib/budget/classement';
+import { PAGE_CONNEXION } from '../../../../lib/acces';
+import { BUDGET_DU_VOYAGE, CATEGORIES_PAYS, CATEGORIES_VOYAGE, COULEURS_CATEGORIE, estCategorie, estChoix, LIBELLES_CATEGORIE, LIBELLES_SOURCE, LIBELLES_SOURCE_TAUX } from '../../../../lib/budget/categories';
+import { euros, lireMontant, montantEnDevise } from '../../../../lib/budget/montants';
+import { cleDuRattachement, nomDe, rattacher } from '../../../../lib/budget/rattachement';
+import { lendemain, lireRattachement, MONTANT_MAX } from '../../../../lib/budget/saisie';
+import { adresseListe } from '../../../../lib/budget/tableau';
+import { lireIdentifiant } from '../../../../lib/identifiants';
+import { jour } from '../../../../lib/parcours';
+import { accesBudget } from '../../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+// Adresse bricolée (« abc », « 1.5 ») ou ligne disparue : retour au Tableau
+const id = lireIdentifiant(Astro.params.id);
+const ligne = id === null ? null : await chargerLigne(id);
+if (id === null || !ligne) return Astro.redirect('/admin/budget', 303);
+
+const { voyage, aujourdhui } = await contexteBudget();
+const estSaisie = ligne.source === 'saisie';
+// La liste d'où l'on vient : celle de la catégorie et du pays de la ligne (calculée, jamais lue dans l'adresse)
+const listeDe = (l: typeof ligne) => {
+  const cle = cleDuRattachement(rattacher(l, voyage));
+  return l.statut === 'depense' && estCategorie(l.categorie) && cle ? adresseListe(cle, l.categorie) : '/admin/budget';
+};
+
+let erreur: string | null = null;
+if (Astro.request.method === 'POST') {
+  const formulaire = await Astro.request.formData().catch(() => new FormData());
+  const action = String(formulaire.get('action') ?? '');
+  const retour = (fait: string) => Astro.redirect(`/admin/budget/lignes/${id}?fait=${fait}`, 303);
+
+  if (action === 'classer') {
+    const valeur = String(formulaire.get('valeur') ?? '');
+    const portee = formulaire.get('portee') === 'tout' ? 'tout' : 'ligne'; // « à chaque fois » : règle sur le commerçant
+    if (estChoix(valeur) && (await classerLigne(id, valeur, portee))) return retour('classee');
+    erreur = 'Ce classement n’est pas possible pour cette ligne.';
+  } else if (action === 'rattacher') {
+    const lu = lireRattachement(String(formulaire.get('pays') ?? ''), String(formulaire.get('date') ?? ''), voyage, aujourdhui);
+    if (!lu.ok) erreur = lu.erreur;
+    else if (await rattacherLigne(id, lu.paysManuel, lu.dateManuelle)) return retour('rattachee');
+  } else if (action === 'montant' && estSaisie) {
+    const centimes = lireMontant(formulaire.get('montant'));
+    if (centimes === null || centimes <= 0 || centimes > MONTANT_MAX) erreur = 'Indique le montant débité, en euros, plus grand que zéro.';
+    else if (await remplacerMontantEur(id, centimes)) return retour('montant');
+  } else if (action === 'supprimer' && estSaisie) {
+    const liste = listeDe(ligne);
+    if (await supprimerSaisie(id)) return Astro.redirect(`${liste}${liste.includes('?') ? '&' : '?'}supprimee=1`, 303);
+  }
+  erreur ??= 'Action impossible.';
+}
+
+const r = rattacher(ligne, voyage);
+// Ligne importée d'un vrai commerçant : la correction peut devenir une règle (« à chaque fois », B19)
+const autres = estSaisie ? null : autresLignesDuCommercant(ligne, await chargerLignes());
+const attributsQuestion = (libelle: string) => (autres !== null ? { 'data-commercant': ligne.commercant, 'data-libelle': libelle, 'data-autres': String(autres) } : {});
+const lienRetour = listeDe(ligne);
+const MESSAGES: Record<string, string> = { classee: 'Ligne reclassée.', rattachee: 'Rattachement enregistré.', montant: 'Montant en euros remplacé.' };
+const message = MESSAGES[Astro.url.searchParams.get('fait') ?? ''] ?? null;
+
+const paysAffiche =
+  r.type === 'voyage'
+    ? `Budget du voyage${r.par === 'categorie' ? ' (vols, assurance)' : ' · choisi à la main'}`
+    : r.type === 'pays'
+      ? `${nomDe(r.cle, voyage)} · ${r.par === 'main' ? 'choisi à la main' : r.par === 'devise' ? 'déduit de la devise' : 'déduit de la date'}`
+      : r.raison === 'bascule'
+        ? `${nomDe(r.pays[0], voyage)} ou ${nomDe(r.pays[1], voyage)} ? (jour de bascule)`
+        : 'Pays à choisir';
+const tauxAffiche = ligne.taux && ligne.devise ? `1 € = ${ligne.taux.toLocaleString('fr-FR')} ${ligne.devise}` : null;
+const statutAffiche = ligne.statut === 'transfert' ? 'Transfert' : ligne.statut === 'exclu' ? 'Exclu' : null;
+---
+
+<Budget titre="Ligne du budget" onglet={null}>
+  <a class="budget-retour" href={lienRetour}>‹ Retour</a>
+  {message && <p class="annonce" role="status">{message}</p>}
+  {erreur && <p class="erreur" role="alert">{erreur}</p>}
+
+  <article class="carte">
+    <p class="meta">{jour(ligne.dateManuelle ?? ligne.dateAchat)}{ligne.dateManuelle && ` (achat le ${jour(ligne.dateAchat)})`} · {LIBELLES_SOURCE[ligne.source]}{statutAffiche && <em>{statutAffiche}</em>}</p>
+    <p class="montant">{ligne.montantEur === null ? 'Taux en attente' : euros(ligne.montantEur, { auCentime: true })}</p>
+    {ligne.montantOrigine !== null && ligne.devise && ligne.devise !== 'EUR' && (
+      <p class="devise">{montantEnDevise(ligne.montantOrigine, ligne.devise)}{ligne.tauxSource && ` · ${tauxAffiche && ligne.tauxSource !== 'debite' ? `${tauxAffiche}, ` : ''}${LIBELLES_SOURCE_TAUX[ligne.tauxSource]}`}</p>
+    )}
+    {ligne.libelle && <p class="libelle">{ligne.libelle}</p>}
+    {ligne.note && <p class="note">{ligne.note}</p>}
+    {ligne.factureEnEur && <p class="etiquette">facturé en €</p>}
+    <p class="pays">{paysAffiche}</p>
+  </article>
+
+  <details class="pli">
+    <summary>Rattacher à…</summary>
+    <form method="post" class="formulaire">
+      <input type="hidden" name="action" value="rattacher" />
+      <label>Pays
+        <select name="pays">
+          <option value="" selected={!ligne.paysManuel}>Automatique (déduit)</option>
+          {voyage.pays.map((p) => <option value={p.cle} selected={ligne.paysManuel === p.cle}>{p.nom}</option>)}
+          <option value={BUDGET_DU_VOYAGE} selected={ligne.paysManuel === BUDGET_DU_VOYAGE}>Budget du voyage</option>
+          {ligne.paysManuel && ligne.paysManuel !== BUDGET_DU_VOYAGE && !voyage.pays.some((p) => p.cle === ligne.paysManuel) && (
+            <option value={ligne.paysManuel} selected>{nomDe(ligne.paysManuel, voyage)}</option>
+          )}
+        </select>
+      </label>
+      <label>Autre date d’achat <small>(vide = {jour(ligne.dateAchat)})</small>
+        <input type="date" name="date" value={ligne.dateManuelle ?? ''} max={lendemain(aujourdhui)} />
+      </label>
+      <button class="bouton" type="submit">Rattacher</button>
+    </form>
+  </details>
+
+  <h2 class="budget-section">Catégorie</h2>
+  <form method="post" class="grille-cat" data-classer>
+    <input type="hidden" name="action" value="classer" /><input type="hidden" name="portee" value="ligne" />
+    {[...CATEGORIES_PAYS, ...CATEGORIES_VOYAGE].map((c) => (
+      <button type="submit" name="valeur" value={c} {...attributsQuestion(LIBELLES_CATEGORIE[c])} class:list={['case-cat', { choisie: ligne.statut === 'depense' && ligne.categorie === c }]} aria-pressed={ligne.statut === 'depense' && ligne.categorie === c ? 'true' : 'false'}>
+        <span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[c]}`} />{LIBELLES_CATEGORIE[c]}
+      </button>
+    ))}
+    {!estSaisie && (
+      <>
+        <button type="submit" name="valeur" value="transfert" {...attributsQuestion('Transfert')} class:list={['case-cat neutre', { choisie: ligne.statut === 'transfert' }]}>Transfert</button>
+        <button type="submit" name="valeur" value="exclu" {...attributsQuestion('Exclu')} class:list={['case-cat neutre', { choisie: ligne.statut === 'exclu' }]}>Exclu</button>
+      </>
+    )}
+  </form>
+
+  {estSaisie && (
+    <>
+      <details class="pli">
+        <summary>Remplacer par le montant débité</summary>
+        <form method="post" class="formulaire">
+          <input type="hidden" name="action" value="montant" />
+          <label>Montant réellement débité, en euros
+            <input name="montant" inputmode="decimal" autocomplete="off" placeholder="0,00" required />
+          </label>
+          <button class="bouton" type="submit">Remplacer</button>
+        </form>
+      </details>
+
+      <form method="post" data-supprimer class="supprimer">
+        <input type="hidden" name="action" value="supprimer" />
+        <button class="bouton secondaire danger" type="submit">Supprimer cette saisie</button>
+      </form>
+      <DialogueConfirmation />
+    </>
+  )}
+  <FeuilleRegle />
+  {!estSaisie && <p class="budget-doux pied">Une ligne importée ne se supprime pas : passe-la en Exclu (sinon le prochain import la ferait revenir).</p>}
+</Budget>
+
+<script>
+  import { demanderConfirmation } from '../../../../scripts/confirmation';
+
+  // Supprimer une saisie : confirmation d'abord
+  const formulaire = document.querySelector<HTMLFormElement>('[data-supprimer]');
+  formulaire?.addEventListener('submit', async (ev) => {
+    if (formulaire.dataset.confirme) return;
+    ev.preventDefault();
+    if (!(await demanderConfirmation('Supprimer cette saisie ?'))) return;
+    formulaire.dataset.confirme = '1';
+    formulaire.requestSubmit();
+  });
+</script>
+
+<style>
+  .carte { margin-top: 8px; padding: 18px 16px; border: 1.5px solid var(--trait); border-radius: 18px; background: #fff; }
+  .carte p { margin: 0; }
+  .meta { color: var(--doux); font-size: 13px; }
+  .meta em { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--fond-doux); font-size: 12px; font-style: normal; font-weight: 600; }
+  .montant { margin-top: 6px !important; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; }
+  .devise { color: var(--doux); font-size: 14px; }
+  .libelle { margin-top: 10px !important; font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+  .note { margin-top: 10px !important; font-size: 15px; overflow-wrap: anywhere; }
+  .etiquette { display: inline-block; margin-top: 10px !important; padding: 2px 8px; border-radius: 999px; background: var(--fond-doux); font-size: 12px; font-weight: 600; }
+  .pays { margin-top: 12px !important; padding-top: 12px; border-top: 1px solid var(--trait); font-size: 14px; font-weight: 600; }
+  .pli { margin-top: 14px; border: 1.5px solid var(--trait); border-radius: 14px; }
+  .pli summary { display: flex; align-items: center; min-height: 48px; padding: 0 14px; color: var(--accent); font-weight: 600; cursor: pointer; list-style: none; }
+  .pli summary::-webkit-details-marker { display: none; }
+  .formulaire { display: grid; gap: 12px; padding: 0 14px 14px; }
+  .formulaire label { display: grid; gap: 4px; font-size: 13px; color: var(--doux); }
+  .formulaire input, .formulaire select { width: 100%; min-height: 44px; padding: 0 10px; border: 1.5px solid var(--trait); border-radius: 12px; background: #fff; font: 16px 'Inter', system-ui, sans-serif; color: var(--encre); }
+  .supprimer { margin-top: 28px; }
+  .danger { color: var(--erreur) !important; }
+  .pied { margin-top: 24px; }
+</style>

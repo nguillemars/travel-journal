@@ -1,0 +1,20 @@
+# Dépendances
+node_modules/
+
+# Build Astro / Cloudflare
+dist/
+.astro/
+.wrangler/
+
+# Secrets et variables d'environnement
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Système
+.DS_Store
+
+# Données personnelles (budget) : JAMAIS dans Git ni sur GitHub
+prive/

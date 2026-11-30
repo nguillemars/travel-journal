@@ -1,0 +1,29 @@
+---
+// Budget : la carte « Engagé pour la suite » (spec §3 « Tableau », B17) : la somme des réservations à venir, hors totaux.
+// Sur le Tableau, c'est un lien vers la liste ; sur la liste elle-même, un simple encadré.
+import { euros } from '../../lib/budget/montants';
+import type { totalEngage } from '../../lib/budget/reservations';
+
+interface Props {
+  engage: ReturnType<typeof totalEngage>;
+  lien?: string;
+}
+const { engage, lien } = Astro.props;
+const Balise = lien ? 'a' : 'div';
+const detail = engage.nb === 0
+  ? 'Aucune réservation à venir'
+  : `${engage.nb} réservation${engage.nb > 1 ? 's' : ''} à venir, hors totaux${engage.tauxEnAttente > 0 ? ` · ${engage.tauxEnAttente} sans taux pour l’instant` : ''}`;
+---
+
+<Balise class="engage" href={lien}>
+  <span>Engagé pour la suite</span>
+  <strong>{euros(engage.total)}</strong>
+  <small>{detail}</small>
+</Balise>
+
+<style>
+  .engage { display: grid; gap: 2px; margin-top: 16px; padding: 12px 14px; border: 1.5px solid var(--trait); border-radius: 16px; background: var(--fond-doux); color: var(--encre); text-decoration: none; }
+  .engage span { color: var(--doux); font-size: 13px; }
+  .engage strong { font-size: 22px; letter-spacing: -0.02em; }
+  .engage small { color: var(--doux); font-size: 13px; }
+</style>

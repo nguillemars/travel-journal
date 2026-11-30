@@ -1,0 +1,1 @@
+ALTER TABLE `photos` ADD `cle_miniature` text;

@@ -1,0 +1,104 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1794998984439,
+      "tag": "0000_creation_etapes_photos",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795058483572,
+      "tag": "0001_trajet_et_depart",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795070696484,
+      "tag": "0002_code_pays",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795076348670,
+      "tag": "0003_tables_connexion",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1795082310437,
+      "tag": "0004_miniatures",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1795129175562,
+      "tag": "0005_envois_connexion",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1795136038108,
+      "tag": "0006_empreinte_appareil",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795325297109,
+      "tag": "0007_retours",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795339244468,
+      "tag": "0008_cle_envoi",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1795346831318,
+      "tag": "0009_lecteurs",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1795852906356,
+      "tag": "0010_budget_lignes",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1795868971946,
+      "tag": "0011_budget_imports_regles",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1795953604584,
+      "tag": "0012_categories_b74",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796023597235,
+      "tag": "0013_budget_reservations",
+      "breakpoints": true
+    }
+  ]
+}

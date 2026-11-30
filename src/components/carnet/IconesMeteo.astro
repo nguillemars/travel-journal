@@ -1,0 +1,31 @@
+---
+// Les icônes météo, rendues une fois par le serveur dans des <template> invisibles.
+// Le script de météo (src/lib/meteo.ts) copie celle qui correspond au temps qu'il fait.
+import Cloud from '@lucide/astro/icons/cloud';
+import CloudDrizzle from '@lucide/astro/icons/cloud-drizzle';
+import CloudFog from '@lucide/astro/icons/cloud-fog';
+import CloudLightning from '@lucide/astro/icons/cloud-lightning';
+import CloudRain from '@lucide/astro/icons/cloud-rain';
+import CloudSnow from '@lucide/astro/icons/cloud-snow';
+import CloudSun from '@lucide/astro/icons/cloud-sun';
+import Snowflake from '@lucide/astro/icons/snowflake';
+import Sun from '@lucide/astro/icons/sun';
+import Thermometer from '@lucide/astro/icons/thermometer';
+
+const ICONES = {
+  sun: Sun,
+  'cloud-sun': CloudSun,
+  cloud: Cloud,
+  'cloud-fog': CloudFog,
+  'cloud-drizzle': CloudDrizzle,
+  'cloud-rain': CloudRain,
+  'cloud-snow': CloudSnow,
+  snowflake: Snowflake,
+  'cloud-lightning': CloudLightning,
+  thermometer: Thermometer,
+};
+---
+
+{Object.entries(ICONES).map(([nom, Icone]) => (
+  <template data-icone-meteo={nom}><Icone size={14} stroke-width={1.75} aria-hidden="true" /></template>
+))}

@@ -1,0 +1,84 @@
+# Carnet de voyage
+
+Un carnet de voyage en ligne, à alimenter étape par étape depuis son téléphone pendant le voyage, et à partager avec sa famille et ses amis.
+
+- **Pages visiteur** : le parcours sur un globe et sur une carte, une page par étape (récit, photos, météo, heure locale).
+- **Administration depuis le téléphone** (`/admin`, installable sur l'écran d'accueil) : créer et modifier les étapes, envoyer les photos (avec miniatures et file d'envoi qui résiste aux coupures de réseau).
+- **Carnet privé** (réglage `CARNET_PRIVE`) : seuls les lecteurs acceptés par le propriétaire le voient. Un lecteur demande l'accès avec son prénom et son adresse e-mail ; le propriétaire accepte ou refuse depuis l'administration.
+- **Budget** (réservé au propriétaire, jamais visible des lecteurs) : saisie des dépenses (même sans réseau), import de relevés Fortuneo (QIF ou CSV) et Revolut (CSV), règles de classement, réservations à venir, export.
+- Connexion du propriétaire **sans mot de passe** (lien ou code reçu par e-mail). Interface en français.
+
+## Technologies
+
+| Rôle | Outil |
+|---|---|
+| Site (pages générées à la demande) | [Astro](https://astro.build) |
+| Hébergement | [Cloudflare Workers](https://developers.cloudflare.com/workers/) |
+| Base de données | [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite) avec [Drizzle](https://orm.drizzle.team) |
+| Photos | [Cloudflare R2](https://developers.cloudflare.com/r2/) |
+| Connexion | [Better Auth](https://www.better-auth.com) (lien magique et code par e-mail) |
+| E-mails | [Resend](https://resend.com) en ligne, [Mailpit](https://mailpit.axllent.org) en local |
+| Globe et cartes | [globe.gl](https://globe.gl), [MapLibre GL](https://maplibre.org) |
+
+## Démarrer en local
+
+Prérequis : [Node.js](https://nodejs.org) 22 ou plus récent, et [Mailpit](https://mailpit.axllent.org) pour recevoir les e-mails de connexion en local.
+
+```sh
+npm install
+cp wrangler.example.jsonc wrangler.jsonc   # si wrangler.jsonc n'existe pas encore
+cp .dev.vars.example .dev.vars             # puis remplir les valeurs (au moins PROPRIETAIRE_EMAIL et BETTER_AUTH_SECRET)
+npm run db:migrate:local                    # crée la base locale
+npm run db:seed:local                       # étapes et photos d'exemple (facultatif)
+npm run dev                                 # http://localhost:4321
+```
+
+- L'administration est sur http://localhost:4321/admin : se connecter avec l'adresse de `PROPRIETAIRE_EMAIL`, le lien arrive dans Mailpit (http://localhost:8025).
+- `npm run db:budget-test:local` charge des dépenses fictives pour essayer le budget.
+
+## Commandes
+
+| Commande | Rôle |
+|---|---|
+| `npm run dev` | Serveur local |
+| `npm run verifier` | Types (`astro check`), lint (ESLint) et tests : **avant chaque mise en ligne** |
+| `npm test` | Tests automatiques |
+| `npm run test:acces` | Vérification de sécurité de l'administration et du carnet privé (serveur démarré ; `BASE=https://exemple.com npm run test:acces` pour le site en ligne) |
+| `npm run db:generate` | Génère une migration après une modification de `src/db/schema*.ts` |
+| `npm run deploy` | Mise en ligne |
+
+## Mettre en ligne (Cloudflare)
+
+Il faut un compte Cloudflare, un domaine géré par Cloudflare et un compte Resend (domaine d'envoi vérifié).
+
+1. Se connecter : `npx wrangler login`.
+2. Créer la base et le stockage des photos :
+   ```sh
+   npx wrangler d1 create carnet-de-voyage        # recopier l'identifiant dans database_id (wrangler.jsonc)
+   npx wrangler r2 bucket create carnet-de-voyage-photos
+   ```
+3. Dans `wrangler.jsonc`, remplacer `exemple.com` par votre domaine (`routes`, `BETTER_AUTH_URL`, `EXPEDITEUR_EMAIL`).
+4. Ajouter les secrets :
+   ```sh
+   npx wrangler secret put BETTER_AUTH_SECRET     # longue chaîne aléatoire : openssl rand -base64 32
+   npx wrangler secret put PROPRIETAIRE_EMAIL     # la seule adresse autorisée dans /admin
+   npx wrangler secret put RESEND_API_KEY
+   ```
+5. Créer les tables puis mettre en ligne :
+   ```sh
+   npm run db:migrate:remote
+   npm run deploy
+   ```
+6. Pour rendre le carnet privé : inviter ses lecteurs depuis `/admin/lecteurs`, passer `CARNET_PRIVE` à `"oui"` dans `wrangler.jsonc`, puis `npm run deploy`.
+
+`public/robots.txt` demande aux moteurs de recherche de ne pas indexer le site.
+
+## Contribuer
+
+Les signalements et propositions sont les bienvenus par les issues et les pull requests. Avant de proposer une modification, lancer `npm run verifier`.
+
+Pour signaler une faille de sécurité, merci de ne pas ouvrir d'issue publique : utiliser l'onglet **Security** du dépôt (« Report a vulnerability »).
+
+## Licence
+
+[MIT](LICENSE). Les photos d'exemple de `seed/photos-test/` viennent de [Lorem Picsum](https://picsum.photos) (photos Unsplash).

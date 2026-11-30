@@ -1,0 +1,342 @@
+---
+// Page d'une étape : récit et galerie de photos.
+// Un appui sur une photo l'ouvre en plein écran, avec photo précédente / suivante (boutons, flèches du clavier, glissement du doigt).
+import ArrowLeft from '@lucide/astro/icons/arrow-left';
+import ChevronLeft from '@lucide/astro/icons/chevron-left';
+import ChevronRight from '@lucide/astro/icons/chevron-right';
+import X from '@lucide/astro/icons/x';
+import CartePays from '../../components/carnet/CartePays.astro';
+import Drapeau from '../../components/carnet/Drapeau.astro';
+import HeureMeteo from '../../components/carnet/HeureMeteo.astro';
+import LigneTrajet from '../../components/carnet/LigneTrajet.astro';
+import { chargerParcours } from '../../db/requetes';
+import Base from '../../layouts/Base.astro';
+import { TITRE_CARNET } from '../../lib/carnet';
+import { carteDuPays, friseDuParcours, libelleSejours } from '../../lib/parcours';
+
+const parcours = await chargerParcours();
+const { etapes } = parcours;
+// L'adresse d'un retour (Q73, ex. « kanazawa-2 ») mène à la page du lieu : une seule page par lieu.
+// Redirection temporaire (302) : si ce retour était supprimé puis l'adresse réutilisée, aucun navigateur ne la garderait en mémoire.
+const retour = etapes.find((e) => e.slug === Astro.params.slug && e.retourDe);
+const origine = retour && etapes.find((e) => e.id === retour.retourDe);
+if (origine) return Astro.redirect(`/etapes/${origine.slug}`, 302);
+
+// Les lieux dans l'ordre du voyage (chacun une fois, à la place de son dernier séjour), pour « précédente / suivante »
+const lieux = friseDuParcours(parcours).flatMap((x) => (x.type === 'lieu' ? [x] : [])).reverse();
+const index = lieux.findIndex((x) => x.etape.slug === Astro.params.slug);
+const lieu = lieux[index];
+const etape = lieu?.etape;
+// Le départ (Paris) n'a pas de page : il n'est pas dans le parcours, il tombe donc ici aussi en « introuvable ».
+if (!etape) Astro.response.status = 404;
+
+const precedente = lieux[index - 1]?.etape;
+const suivante = lieux[index + 1]?.etape;
+const actuelle = lieu?.actuelle;
+---
+
+<Base titre={etape ? `${etape.ville} · ${TITRE_CARNET}` : `Étape introuvable · ${TITRE_CARNET}`}>
+  <main>
+    <a class="retour" href="/"><ArrowLeft size={16} stroke-width={1.75} aria-hidden="true" /> Le carnet</a>
+
+    {etape ? (
+      <>
+        <header>
+          <p class="date">
+            {actuelle && <span class="pastille"><i></i>En ce moment</span>}
+            {actuelle && ' · '}
+            {libelleSejours(lieu.sejours)}
+          </p>
+          <h1>{etape.ville}<span>, {etape.pays}<Drapeau code={etape.codePays} pays={etape.pays} /></span></h1>
+          {actuelle && <HeureMeteo latitude={etape.latitude} longitude={etape.longitude} fuseau={etape.fuseau} />}
+          {etape.trajet && <LigneTrajet trajet={etape.trajet} />}
+        </header>
+
+        <CartePays carte={carteDuPays(etapes, etape)} pays={etape.pays} />
+
+        {etape.recit && <p class="recit">{etape.recit}</p>}
+        {/* Étape pas encore racontée : on le dit, pour que la page vide ne passe pas pour un bug */}
+        {!etape.recit && etape.photos.length === 0 && <p class="a-venir">Récit et photos à venir.</p>}
+        {etape.recit && etape.photos.length === 0 && <p class="a-venir">Photos à venir.</p>}
+
+        {etape.photos.length > 0 && (
+          <ul class="galerie">
+            {etape.photos.map((p, i) => (
+              <li>
+                <button type="button" data-ouvrir={i} aria-label={`Agrandir la photo ${i + 1} sur ${etape.photos.length}`}>
+                  <img src={`/photos/${p.cleMiniature ?? p.cleR2}`} width={p.largeur} height={p.hauteur} alt="" loading={i < 4 ? 'eager' : 'lazy'} decoding="async" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <nav class="voisines" aria-label="Autres étapes">
+          {precedente ? <a href={`/etapes/${precedente.slug}`}><ChevronLeft size={16} aria-hidden="true" />{precedente.ville}</a> : <span />}
+          {suivante && <a href={`/etapes/${suivante.slug}`}>{suivante.ville}<ChevronRight size={16} aria-hidden="true" /></a>}
+        </nav>
+
+        {/* Visionneuse plein écran : l'élément <dialog> natif gère le plein écran, la touche Échap et le focus */}
+        <dialog class="visionneuse" aria-label={`Photos de ${etape.ville}`}>
+          <img data-photo alt="" />
+          <p class="compteur" data-compteur></p>
+          <button type="button" class="fermer" data-fermer aria-label="Fermer"><X size={22} aria-hidden="true" /></button>
+          <button type="button" class="nav precedente" data-precedente aria-label="Photo précédente"><ChevronLeft size={26} aria-hidden="true" /></button>
+          <button type="button" class="nav suivante" data-suivante aria-label="Photo suivante"><ChevronRight size={26} aria-hidden="true" /></button>
+        </dialog>
+        <script type="application/json" data-photos set:html={JSON.stringify(etape.photos.map((p) => ({ grande: `/photos/${p.cleR2}`, mini: `/photos/${p.cleMiniature ?? p.cleR2}` }))).replaceAll('<', '\\u003c')} />
+      </>
+    ) : (
+      <p class="introuvable">Cette étape n'existe pas (ou plus).</p>
+    )}
+  </main>
+</Base>
+
+<script>
+  const visionneuse = document.querySelector<HTMLDialogElement>('.visionneuse');
+  const source = document.querySelector<HTMLScriptElement>('[data-photos]');
+
+  if (visionneuse && source) {
+    // Pour chaque photo : la grande version (plein écran) et la miniature (déjà chargée par la galerie)
+    const photos: { grande: string; mini: string }[] = JSON.parse(source.textContent!);
+    const image = visionneuse.querySelector<HTMLImageElement>('[data-photo]')!;
+    const compteur = visionneuse.querySelector<HTMLElement>('[data-compteur]')!;
+    let courante = 0;
+
+    // Grandes versions déjà chargées (ou en cours) : on ne les redemande pas. Chaque promesse dit si le chargement
+    // a réussi ; un échec (réseau mobile faible) est oublié, pour réessayer la prochaine fois.
+    const chargees = new Map<string, Promise<boolean>>();
+    const precharger = (adresse: string) => {
+      if (!chargees.has(adresse)) {
+        const img = new Image();
+        img.decoding = 'async';
+        chargees.set(adresse, new Promise((resultat) => {
+          img.onload = () => resultat(true);
+          img.onerror = () => { chargees.delete(adresse); resultat(false); };
+        }));
+        img.src = adresse;
+      }
+      return chargees.get(adresse)!;
+    };
+
+    const afficher = (i: number) => {
+      // Le modulo fait boucler : après la dernière photo, on revient à la première
+      courante = (i + photos.length) % photos.length;
+      const { grande, mini } = photos[courante];
+      // 1. Tout de suite : la miniature (déjà dans le navigateur grâce à la galerie), à la même taille à l'écran
+      image.src = mini;
+      // 2. Dès qu'elle est arrivée : la grande version, nette (si elle a bien chargé et qu'on regarde toujours cette photo ;
+      //    sinon la miniature reste affichée, plutôt qu'une image cassée)
+      const demandee = courante;
+      precharger(grande).then((chargee) => {
+        if (chargee && demandee === courante) image.src = grande;
+        // 3. Ensuite seulement, en avance : les grandes versions de la photo suivante et de la précédente
+        //    (après la photo actuelle, pour ne pas la ralentir sur un réseau lent)
+        [demandee + 1, demandee - 1].forEach((n) => precharger(photos[(n + photos.length) % photos.length].grande));
+      });
+      compteur.textContent = `${courante + 1} / ${photos.length}`;
+    };
+
+    document.querySelectorAll<HTMLButtonElement>('[data-ouvrir]').forEach((bouton) =>
+      bouton.addEventListener('click', () => {
+        afficher(Number(bouton.dataset.ouvrir));
+        visionneuse.showModal();
+      }),
+    );
+    visionneuse.querySelector('[data-fermer]')!.addEventListener('click', () => visionneuse.close());
+    visionneuse.querySelector('[data-precedente]')!.addEventListener('click', () => afficher(courante - 1));
+    visionneuse.querySelector('[data-suivante]')!.addEventListener('click', () => afficher(courante + 1));
+
+    // Flèches du clavier (sur ordinateur)
+    visionneuse.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowLeft') afficher(courante - 1);
+      if (ev.key === 'ArrowRight') afficher(courante + 1);
+    });
+
+    // Glissement du doigt (sur téléphone) : plus de 40 px à l'horizontale = photo suivante ou précédente
+    let departX: number | null = null;
+    visionneuse.addEventListener('touchstart', (ev) => (departX = ev.touches[0].clientX), { passive: true });
+    visionneuse.addEventListener('touchend', (ev) => {
+      if (departX === null) return;
+      const ecart = ev.changedTouches[0].clientX - departX;
+      if (Math.abs(ecart) > 40) afficher(courante + (ecart < 0 ? 1 : -1));
+      departX = null;
+    });
+  }
+</script>
+
+<style>
+  main {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 20px 20px 64px;
+  }
+  .retour {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    color: var(--doux);
+    text-decoration: none;
+  }
+  header {
+    margin: 20px 0 16px;
+  }
+  .date {
+    margin: 0;
+    font-size: 12px;
+    color: var(--doux);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .pastille {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .pastille i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: clignote 1.6s infinite;
+  }
+  @keyframes clignote { 50% { opacity: 0.3; } }
+  h1 {
+    margin: 6px 0 10px;
+    font-size: clamp(28px, 7vw, 40px);
+    letter-spacing: -0.02em;
+  }
+  h1 span {
+    font-weight: 400;
+    color: var(--doux);
+    font-size: 0.6em;
+  }
+  .recit {
+    max-width: 640px;
+    margin: 0 0 24px;
+    line-height: 1.6;
+    color: var(--texte);
+    white-space: pre-line;
+  }
+
+  /* Galerie : 2 colonnes sur téléphone, 3 sur grand écran */
+  .galerie {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+  @media (min-width: 720px) {
+    .galerie { grid-template-columns: repeat(3, 1fr); }
+  }
+  .galerie button {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: #f3f4f6;
+    border-radius: 10px;
+    overflow: hidden;
+    cursor: zoom-in;
+  }
+  .galerie img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    object-fit: cover;
+  }
+
+  .voisines {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 32px;
+    padding-top: 16px;
+    border-top: 1px solid var(--trait);
+    font-size: 14px;
+  }
+  .voisines a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    text-decoration: none;
+    color: var(--doux);
+  }
+
+  /* Visionneuse plein écran, fond noir */
+  .visionneuse {
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: #000;
+    color: #fff;
+  }
+  .visionneuse::backdrop { background: #000; }
+  .visionneuse[open] {
+    display: grid;
+    place-items: center;
+  }
+  /* La photo tient toujours entière dans l'écran, en largeur ET en hauteur (sans défiler).
+     Tailles exprimées en taille d'écran (vw, dvh), pas en « 100 % » : dans une grille, « 100 % » ne limite rien. */
+  .visionneuse img {
+    /* Un cadre de taille fixe, la photo y tient entière (object-fit: contain) : la miniature affichée d'abord
+       et la grande version qui la remplace occupent exactement la même place (rien ne saute à l'écran) */
+    width: 100vw;
+    height: 100vh; /* repli pour les anciens navigateurs */
+    height: 100dvh;
+    object-fit: contain;
+  }
+  /* Sur un grand écran : une marge autour, pour que les flèches, la croix et le compteur ne recouvrent pas la photo */
+  @media (min-width: 720px) {
+    .visionneuse img {
+      width: calc(100vw - 160px);
+      height: calc(100vh - 120px);
+      height: calc(100dvh - 120px);
+    }
+  }
+  .visionneuse button {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    cursor: pointer;
+  }
+  .fermer { top: max(12px, env(safe-area-inset-top)); right: 12px; }
+  .nav { top: 50%; transform: translateY(-50%); }
+  .precedente { left: 12px; }
+  .suivante { right: 12px; }
+  .compteur {
+    position: absolute;
+    top: max(22px, env(safe-area-inset-top));
+    left: 0;
+    right: 0;
+    margin: 0;
+    text-align: center;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.75);
+    font-variant-numeric: tabular-nums;
+  }
+  .a-venir {
+    margin: 8px 0 0;
+    font-size: 14px;
+    color: var(--doux);
+    font-style: italic;
+  }
+  .introuvable {
+    margin-top: 32px;
+    color: var(--doux);
+  }
+</style>

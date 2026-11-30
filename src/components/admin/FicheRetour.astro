@@ -1,0 +1,66 @@
+---
+// Mini-fiche « retour à un lieu déjà visité » (Q73) : seulement la date d'arrivée et le transport.
+// Le lieu (nom, position, récit, photos) est celui de l'étape d'origine. Sert à créer ET à modifier un retour.
+// Le serveur revérifie tout (lireRetour, src/lib/fiche-etape.ts).
+import Drapeau from '../carnet/Drapeau.astro';
+import IconeTransport from '../carnet/IconeTransport.astro';
+import type { ErreursFiche, ValeursFiche } from '../../lib/fiche-etape';
+import { LIBELLES_TRANSPORT } from '../../lib/parcours';
+import { TRANSPORTS } from '../../lib/transports';
+
+interface Props {
+  titre: string; // « Retour à Kanazawa » ou « Modifier le retour à Kanazawa »
+  bouton: string; // « Publier » ou « Enregistrer »
+  lieu: { id: number; ville: string; pays: string; codePays: string | null };
+  valeurs: ValeursFiche;
+  erreurs?: ErreursFiche;
+  erreurGenerale?: string;
+}
+const { titre, bouton, lieu, valeurs, erreurs = {}, erreurGenerale } = Astro.props;
+const v = (nom: string) => valeurs[nom] ?? '';
+const enErreur = (champ: keyof ErreursFiche) => (erreurs[champ] ? { 'aria-invalid': 'true' as const, 'aria-describedby': `erreur-${champ}` } : {});
+---
+
+<form method="post" class="fiche-retour">
+  <h1>{titre}</h1>
+  {erreurGenerale && <p class="erreur" role="alert">{erreurGenerale}</p>}
+  {erreurs.ville && <p class="erreur" role="alert">{erreurs.ville}</p>}
+
+  <p class="lieu">{lieu.ville}<span>, {lieu.pays}<Drapeau code={lieu.codePays} pays={lieu.pays} /></span></p>
+  <p class="explication">Même page, même récit et mêmes photos&nbsp;: ce séjour s'ajoute aux précédents.</p>
+  <input type="hidden" name="retour_de" value={lieu.id} />
+
+  <label class="champ-date">De retour le <input type="date" name="date" value={v('date')} required {...enErreur('date')} /></label>
+  {erreurs.date && <p class="erreur" id="erreur-date">{erreurs.date}</p>}
+
+  <fieldset class="transports" {...enErreur('transport')}>
+    <legend class="visuellement-cache">Comment es-tu revenu&nbsp;?</legend>
+    {TRANSPORTS.map((t) => (
+      <label class="transport">
+        <input type="radio" name="transport" value={t} checked={v('transport') === t} required />
+        <IconeTransport transport={t} />
+        <span>{LIBELLES_TRANSPORT[t]}</span>
+      </label>
+    ))}
+  </fieldset>
+  {erreurs.transport && <p class="erreur" id="erreur-transport">{erreurs.transport}</p>}
+
+  <button type="submit" class="bouton publier" data-publier-retour>{bouton}</button>
+  <a href="/admin" class="lien-secondaire">Annuler</a>
+</form>
+
+<script>
+  // Double toucher sur « Publier » : un seul envoi. Après un retour arrière du navigateur, le bouton redevient actif.
+  const form = document.querySelector<HTMLFormElement>('.fiche-retour');
+  const bouton = form?.querySelector<HTMLButtonElement>('[data-publier-retour]');
+  form?.addEventListener('submit', () => bouton!.setAttribute('disabled', ''));
+  addEventListener('pageshow', () => bouton?.removeAttribute('disabled'));
+</script>
+
+<style>
+  .fiche-retour { display: grid; gap: 16px; }
+  .fiche-retour h1 { margin: 0; font-size: 15px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--doux); font-weight: 600; }
+  .lieu { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.15; }
+  .lieu span { font-size: 18px; font-weight: 400; color: var(--doux); }
+  .explication { margin: -8px 0 0; font-size: 13px; color: var(--doux); }
+</style>

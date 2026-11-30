@@ -1,0 +1,276 @@
+---
+// Budget · Saisir (spec §3 « Saisir », variante B du prototype) : une seule page. Le montant en très grand (clavier
+// numérique de l'iPhone), la rangée de devises, les 5 catégories, la date et le pays déjà remplis, une note repliée,
+// « Enregistrer » collé en bas. L'envoi part en JSON vers /admin/budget/enregistrer, avec une clé d'envoi tirée au
+// hasard (une même saisie envoyée deux fois n'est enregistrée qu'une fois). Sans réseau (MB3), la dépense est gardée sur le
+// téléphone (src/scripts/file-saisies.ts) et partira au retour du réseau ; la page retient le dernier pays et la dernière
+// devise pour le formulaire hors ligne (jamais un montant ni une note).
+import Budget from '../../../layouts/Budget.astro';
+import { contexteBudget } from '../../../db/budget';
+import { PAGE_CONNEXION } from '../../../lib/acces';
+import { BUDGET_DU_VOYAGE, CATEGORIES_VOYAGE, type Categorie, COULEURS_CATEGORIE, LIBELLES_CATEGORIE } from '../../../lib/budget/categories';
+import { rangeeDevises } from '../../../lib/budget/devises';
+import { cleDuRattachement, paysEnCours, rattacher } from '../../../lib/budget/rattachement';
+import { lendemain, NOTE_MAX } from '../../../lib/budget/saisie';
+import { accesBudget } from '../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const { voyage, aujourdhui } = await contexteBudget();
+const enCours = paysEnCours(voyage);
+const devises = rangeeDevises(enCours, voyage.pays.flatMap((p) => (p.code ? [p.code] : [])));
+const deviseParDefaut = devises[0];
+// Pays déduit pour aujourd'hui (le script le recalcule quand la date, la devise ou la catégorie change)
+const deduit = rattacher({ paysManuel: null, categorie: null, dateManuelle: null, dateAchat: aujourdhui, devise: deviseParDefaut }, voyage);
+const paysParDefaut = cleDuRattachement(deduit) ?? (deduit.type === 'a-classer' && deduit.raison === 'bascule' ? deduit.pays[1] : enCours);
+// Les catégories des pays d'abord (la plus fréquente en haut), puis Voyage (vols, assurance)
+const categories: Categorie[] = ['vie', 'transport', 'hebergement', 'shopping', ...CATEGORIES_VOYAGE];
+---
+
+<Budget titre="Saisir une dépense" onglet="saisir">
+  <h1>Saisir</h1>
+  <noscript><p class="erreur">Cette page a besoin de JavaScript pour enregistrer.</p></noscript>
+
+  <div class="message" data-message role="status" hidden>
+    <span data-message-texte></span>
+    <button type="button" data-annuler hidden>Annuler</button>
+  </div>
+  <p class="erreur" data-erreur role="alert" hidden></p>
+
+  <form data-saisie data-garder-saisie novalidate data-voyage={JSON.stringify(voyage)} data-aujourdhui={aujourdhui}>
+    <label class="champ-montant">
+      <span class="visuellement-cache">Montant</span>
+      <input name="montant" inputmode="decimal" autocomplete="off" placeholder="0" enterkeyhint="done" data-montant />
+      <span data-devise-affichee>{deviseParDefaut}</span>
+    </label>
+
+    <fieldset class="devises">
+      <legend class="visuellement-cache">Devise</legend>
+      {devises.map((d) => (
+        <label class="devise"><input type="radio" name="devise" value={d} checked={d === deviseParDefaut} data-par-defaut={d === deviseParDefaut ? '' : undefined} />{d}</label>
+      ))}
+    </fieldset>
+
+    <h2 class="budget-section">Catégorie</h2>
+    <fieldset class="grille-cat">
+      <legend class="visuellement-cache">Catégorie</legend>
+      {categories.map((c) => (
+        <label class="case-cat"><input type="radio" name="categorie" value={c} /><span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[c]}`} />{LIBELLES_CATEGORIE[c]}</label>
+      ))}
+    </fieldset>
+
+    <div class="infos">
+      <label>Date <input type="date" name="date" value={aujourdhui} max={lendemain(aujourdhui)} required data-date /></label>
+      <label>Pays
+        <select name="pays" data-pays>
+          {voyage.pays.map((p) => <option value={p.cle} selected={p.cle === paysParDefaut}>{p.nom}</option>)}
+          <option value={BUDGET_DU_VOYAGE} selected={paysParDefaut === BUDGET_DU_VOYAGE}>Budget du voyage</option>
+        </select>
+      </label>
+    </div>
+
+    <details class="note" data-note>
+      <summary>+ Ajouter une note</summary>
+      <label><span class="visuellement-cache">Note</span><input type="text" name="note" maxlength={NOTE_MAX} placeholder="facultatif" autocomplete="off" /></label>
+    </details>
+
+    <div class="collant">
+      <button class="valider" type="submit" disabled data-enregistrer>Enregistrer</button>
+    </div>
+  </form>
+</Budget>
+
+<script>
+  import '../../../scripts/rafraichir-au-retour'; // date du jour à jour en revenant dans l'application (sauf montant en cours)
+  import { LIBELLES_CATEGORIE, type Categorie } from '../../../lib/budget/categories';
+  import { lireMontant, montantEnDevise } from '../../../lib/budget/montants';
+  import { DEVISE_DU_PAYS } from '../../../lib/budget/devises';
+  import { CLE_SOUVENIR, ecrireSouvenir, type SaisieEnAttente } from '../../../lib/budget/hors-ligne';
+  import { cleDuRattachement, rattacher, type Voyage } from '../../../lib/budget/rattachement';
+  import { annuler as annulerEnFile, estEnAttente, garder } from '../../../scripts/file-saisies';
+
+  const formulaire = document.querySelector<HTMLFormElement>('[data-saisie]')!;
+  const voyage = JSON.parse(formulaire.dataset.voyage!) as Voyage;
+  const montant = formulaire.querySelector<HTMLInputElement>('[data-montant]')!;
+  const deviseAffichee = formulaire.querySelector<HTMLElement>('[data-devise-affichee]')!;
+  const date = formulaire.querySelector<HTMLInputElement>('[data-date]')!;
+  // (Type écrit à la main : celui du navigateur entre en conflit avec les types du Worker de Cloudflare, qui ont aussi un « Element »)
+  const pays = formulaire.querySelector<HTMLElement>('[data-pays]')! as HTMLElement & { value: string };
+  const note = formulaire.querySelector<HTMLDetailsElement>('[data-note]')!;
+  const enregistrer = formulaire.querySelector<HTMLButtonElement>('[data-enregistrer]')!;
+  const message = document.querySelector<HTMLElement>('[data-message]')!;
+  const messageTexte = document.querySelector<HTMLElement>('[data-message-texte]')!;
+  const annuler = document.querySelector<HTMLButtonElement>('[data-annuler]')!;
+  const erreur = document.querySelector<HTMLElement>('[data-erreur]')!;
+
+  const valeur = (nom: string) => (new FormData(formulaire).get(nom) as string | null) ?? '';
+  const deviseChoisie = () => valeur('devise');
+  let paysTouche = false; // le pays choisi à la main n'est plus recalculé
+  let derniereCle: string | null = null; // clé de la dernière saisie enregistrée, pour « Annuler »
+  let derniereGardee = false; // la dernière saisie attend sur le téléphone (pas de réseau) : « Annuler » la retire de là
+  // Clé d'envoi de la saisie en cours : la MÊME si l'on réessaie après une réponse perdue (le serveur reconnaît alors la
+  // saisie déjà enregistrée, pas de doublon) ; une nouvelle dès qu'on modifie le formulaire ou après un enregistrement
+  let cleEnCours: string | null = null;
+  formulaire.addEventListener('input', () => { cleEnCours = null; });
+
+  // État du formulaire : devise rappelée, pays déduit, bouton actif dès qu'une catégorie est choisie
+  function miseAJour() {
+    deviseAffichee.textContent = deviseChoisie();
+    enregistrer.disabled = valeur('categorie') === '';
+    if (!paysTouche) {
+      const r = rattacher({ paysManuel: null, categorie: valeur('categorie') || null, dateManuelle: null, dateAchat: date.value, devise: deviseChoisie() }, voyage);
+      // Jour de bascule : le pays d'arrivée est proposé (modifiable)
+      const cle = cleDuRattachement(r) ?? (r.type === 'a-classer' && r.raison === 'bascule' ? r.pays[1] : null);
+      if (cle && pays.querySelector(`option[value="${CSS.escape(cle)}"]`)) pays.value = cle;
+    }
+  }
+  formulaire.addEventListener('change', (ev) => {
+    cleEnCours = null;
+    if (ev.target === pays) paysTouche = true;
+    miseAJour();
+  });
+  miseAJour();
+
+  // Le dernier pays et la dernière devise, retenus pour le formulaire hors ligne (MB3) : à l'ouverture et après chaque
+  // saisie réussie. Jamais un montant ni une note.
+  function retenir(cle: string, devise: string) {
+    const code = /^[A-Z]{2}$/.test(cle) ? cle : null;
+    const nom = voyage.pays.find((p) => p.cle === cle)?.nom ?? null;
+    try {
+      localStorage.setItem(CLE_SOUVENIR, ecrireSouvenir({ pays: code ?? (cle === 'voyage' ? 'voyage' : null), nomPays: code ? nom : null, devise, devisePays: code ? DEVISE_DU_PAYS[code] ?? null : null }));
+    } catch {
+      // navigation privée : rien de grave, le formulaire hors ligne proposera EUR
+    }
+  }
+  retenir(pays.value, deviseChoisie());
+
+  function afficherErreur(texte: string | null, lien?: { href: string; texte: string }) {
+    erreur.hidden = !texte;
+    erreur.textContent = texte ?? '';
+    if (lien) {
+      const a = document.createElement('a');
+      a.href = lien.href;
+      a.textContent = lien.texte;
+      erreur.appendChild(document.createTextNode(' '));
+      erreur.appendChild(a);
+    }
+  }
+
+  async function envoyer(adresse: string, corps: object) {
+    const reponse = await fetch(adresse, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(corps) });
+    const json = await reponse.json().catch(() => ({}));
+    return { reponse, json } as { reponse: Response; json: { ok?: boolean; sessionExpiree?: boolean; erreur?: string; erreurs?: Record<string, string>; tauxEnAttente?: boolean } };
+  }
+
+  // Après un enregistrement (ou une dépense gardée sur le téléphone) : formulaire vide (date du jour, devise par défaut),
+  // bandeau de confirmation avec « Annuler »
+  function confirmer(cle: string, gardee: boolean, texte: string) {
+    derniereCle = cle;
+    derniereGardee = gardee;
+    cleEnCours = null;
+    messageTexte.textContent = texte;
+    message.classList.remove('annulee');
+    message.hidden = false;
+    annuler.hidden = false;
+    formulaire.reset();
+    note.open = false;
+    paysTouche = false;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  formulaire.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    afficherErreur(null);
+    const centiemes = lireMontant(montant.value);
+    if (centiemes === null || centiemes <= 0) {
+      afficherErreur('Indique un montant plus grand que zéro.');
+      montant.focus();
+      return;
+    }
+    const categorie = valeur('categorie') as Categorie;
+    const devise = deviseChoisie();
+    cleEnCours ??= crypto.randomUUID();
+    const saisie = { cle_envoi: cleEnCours, montant: montant.value, devise, categorie, date: date.value, pays: pays.value, note: valeur('note') };
+    enregistrer.disabled = true;
+    try {
+      const { reponse, json } = await envoyer('/admin/budget/enregistrer', saisie);
+      if (json.sessionExpiree) return afficherErreur('Ta session a expiré.', { href: '/admin/connexion', texte: 'Me reconnecter' });
+      if (!reponse.ok || !json.ok) return afficherErreur(Object.values(json.erreurs ?? {})[0] ?? json.erreur ?? 'La dépense n’a pas été enregistrée. Réessaie.');
+      // Enregistrée : formulaire vide (date du jour, devise par défaut), bandeau de confirmation avec « Annuler »
+      retenir(saisie.pays, devise);
+      confirmer(saisie.cle_envoi, false, `Enregistrée · ${montantEnDevise(centiemes, devise)}, ${LIBELLES_CATEGORIE[categorie]}${json.tauxEnAttente ? ' · taux en attente' : ''}`);
+    } catch {
+      // Pas de réseau : la dépense est gardée sur le téléphone, avec sa clé (elle partira au retour du réseau, sans doublon)
+      const enAttente: SaisieEnAttente = {
+        cle: saisie.cle_envoi, montant: saisie.montant, devise, categorie, date: saisie.date, paysPropose: saisie.pays || null,
+        devisePays: null, paysChoisi: true, note: saisie.note || null, gardeeLe: Date.now(),
+      };
+      try {
+        await garder(enAttente);
+      } catch {
+        return afficherErreur('Pas de réseau, et impossible de garder la dépense sur le téléphone. Réessaie quand le réseau revient.');
+      }
+      confirmer(saisie.cle_envoi, true, 'Gardée sur le téléphone : elle partira au retour du réseau.');
+    } finally {
+      miseAJour();
+    }
+  });
+
+  // « Annuler » : supprime la saisie qu'on vient d'enregistrer (par sa clé d'envoi)
+  annuler.addEventListener('click', async () => {
+    if (!derniereCle) return;
+    annuler.disabled = true;
+    // Encore sur le téléphone : marquée « annulée », la file s'en charge (même sans réseau ; si elle était arrivée au
+    // serveur malgré une réponse perdue, la file l'y supprimera). Déjà partie : on l'annule au serveur, comme d'habitude.
+    if (derniereGardee && (await estEnAttente(derniereCle).catch(() => false))) {
+      await annulerEnFile(derniereCle).catch(() => {});
+      derniereCle = null;
+      messageTexte.textContent = 'Dépense annulée.';
+      message.classList.add('annulee');
+      annuler.hidden = true;
+      annuler.disabled = false;
+      return;
+    }
+    try {
+      const { json } = await envoyer('/admin/budget/annuler', { cle_envoi: derniereCle });
+      if (json.sessionExpiree) return afficherErreur('Ta session a expiré.', { href: '/admin/connexion', texte: 'Me reconnecter' });
+      if (!json.ok) return afficherErreur('Cette saisie n’a pas pu être annulée (déjà supprimée ?).');
+      derniereCle = null;
+      messageTexte.textContent = 'Saisie annulée.';
+      message.classList.add('annulee');
+      annuler.hidden = true;
+    } catch {
+      afficherErreur('Pas de réseau : la saisie n’a pas été annulée. Réessaie.');
+    } finally {
+      annuler.disabled = false;
+    }
+  });
+</script>
+
+<style>
+  h1 { margin-bottom: 4px !important; }
+  .message { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; padding: 10px 14px; border-radius: 12px; background: #ecfdf5; color: #065f46; font-size: 14px; font-weight: 500; }
+  .message[hidden] { display: none; }
+  .message.annulee { background: var(--fond-doux); color: var(--doux); }
+  .message button { flex: none; min-height: 44px; padding: 0 4px; border: 0; background: none; color: inherit; font: 700 14px 'Inter', system-ui, sans-serif; text-decoration: underline; cursor: pointer; }
+  .erreur { margin-top: 12px !important; }
+  .erreur :global(a) { color: inherit; font-weight: 700; }
+  .champ-montant { display: flex; align-items: baseline; gap: 10px; margin-top: 16px; padding: 8px 16px; border: 2px solid var(--accent); border-radius: 18px; }
+  .champ-montant input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 700 48px 'Inter', system-ui, sans-serif; letter-spacing: -0.03em; color: var(--encre); }
+  .champ-montant span { font-size: 20px; font-weight: 700; color: var(--doux); }
+  .devises { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; border: 0; }
+  .devise { position: relative; display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1.5px solid var(--trait); border-radius: 999px; background: #fff; font-size: 14px; font-weight: 600; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .devise input { position: absolute; opacity: 0; pointer-events: none; }
+  .devise:has(input:checked) { background: var(--encre); border-color: var(--encre); color: #fff; }
+  .devise:has(input:focus-visible) { outline: 2px solid var(--encre); outline-offset: 2px; }
+  .infos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+  .infos label { display: grid; gap: 4px; min-width: 0; font-size: 13px; color: var(--doux); }
+  .infos input, .infos select, .note input { width: 100%; min-height: 44px; padding: 0 10px; border: 1.5px solid var(--trait); border-radius: 12px; background: #fff; font: 16px 'Inter', system-ui, sans-serif; color: var(--encre); }
+  .note { margin-top: 14px; }
+  .note summary { display: inline-flex; align-items: center; min-height: 44px; color: var(--doux); font-size: 14px; cursor: pointer; list-style: none; }
+  .note summary::-webkit-details-marker { display: none; }
+  .collant { position: sticky; bottom: calc(66px + env(safe-area-inset-bottom)); margin-top: 8px; padding-top: 10px; background: linear-gradient(transparent, #fff 30%); }
+  .valider { width: 100%; min-height: 58px; border: 0; border-radius: 16px; background: var(--accent); color: #fff; font: 700 18px 'Inter', system-ui, sans-serif; cursor: pointer; }
+  .valider:disabled { opacity: 0.4; cursor: default; }
+</style>

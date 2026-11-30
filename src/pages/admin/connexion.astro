@@ -1,0 +1,109 @@
+---
+// Connexion du propriétaire, en deux écrans sur la même page :
+//   1. on saisit son e-mail → si c'est la bonne adresse, un e-mail part avec un lien ET un code à 6 chiffres ;
+//   2. on tape le code (ou on touche le lien dans l'e-mail) → connecté (durée : DUREE_SESSION_JOURS).
+// La réponse est la même, et aussi rapide, quelle que soit l'adresse saisie : impossible de deviner la bonne.
+import { env, waitUntil } from 'cloudflare:workers';
+import { reserverEnvoi } from '../../db/envois-connexion';
+import Admin from '../../layouts/Admin.astro';
+import { PAGE_CONNEXION } from '../../lib/acces';
+import { creerAuth, type EnvoiEnPreparation } from '../../lib/auth';
+import { DUREE_LIEN_MINUTES, emailConnexion, empreinteAppareil, estProprietaire } from '../../lib/connexion';
+import { envoyerEmail } from '../../lib/email';
+import { redirigerAvecCookies } from '../../lib/redirection';
+
+// Déjà connecté (par exemple en ouvrant le raccourci de l'écran d'accueil) : direction le tableau de bord
+if (Astro.request.method === 'GET' && (await creerAuth().api.getSession({ headers: Astro.request.headers }))) {
+  return Astro.redirect('/admin', 303);
+}
+
+let ecran: 'email' | 'code' = 'email';
+let email = '';
+// Arrivée depuis un lien expiré ou déjà utilisé (Better Auth renvoie ici avec ?erreur=lien)
+let erreur = Astro.url.searchParams.get('erreur') === 'lien' ? 'Ce lien a expiré ou a déjà servi. Demande un nouveau code ci-dessous.' : '';
+
+// Prépare le lien et le code, puis envoie l'e-mail. Lancé en parallèle de la réponse, sans la faire attendre (voir plus bas).
+async function envoyerLienEtCode(adresse: string, entetes: Headers) {
+  // Limite (Q62) : 5 e-mails par quart d'heure et par appareil, 30 par jour en tout. Au-delà, rien ne part
+  // (la page affiche la même chose, pour rester neutre). L'adresse IP est fournie par Cloudflare, impossible à falsifier.
+  const appareil = await empreinteAppareil(entetes.get('CF-Connecting-IP'), env.BETTER_AUTH_SECRET);
+  if (!(await reserverEnvoi(appareil))) {
+    console.warn('Connexion : limite d’envois atteinte, aucun e-mail envoyé');
+    return;
+  }
+  const envoi: EnvoiEnPreparation = {};
+  const auth = creerAuth(envoi);
+  await auth.api.signInMagicLink({ body: { email: adresse, callbackURL: '/admin', errorCallbackURL: `${PAGE_CONNEXION}?erreur=lien` }, headers: entetes });
+  await auth.api.sendVerificationOTP({ body: { email: adresse, type: 'sign-in' } });
+  if (envoi.lien && envoi.code) {
+    await envoyerEmail({ destinataire: adresse, ...emailConnexion({ lien: envoi.lien, code: envoi.code }) });
+  }
+}
+
+if (Astro.request.method === 'POST') {
+  const formulaire = await Astro.request.formData();
+  email = String(formulaire.get('email') ?? '').trim();
+  erreur = '';
+
+  if (formulaire.get('action') === 'envoyer') {
+    ecran = 'code';
+    if (estProprietaire(email, env.PROPRIETAIRE_EMAIL)) {
+      // waitUntil : la page répond sans attendre ce travail (base + e-mail), qui se poursuit en parallèle.
+      // Ainsi la réponse n'est pas plus lente pour la bonne adresse : on ne peut pas la deviner en chronométrant.
+      waitUntil(envoyerLienEtCode(email, new Headers(Astro.request.headers)).catch((e) => console.error('Connexion : envoi impossible', e)));
+    }
+  }
+
+  if (formulaire.get('action') === 'code') {
+    const code = String(formulaire.get('code') ?? '').replace(/\D/g, ''); // « 482 913 » → « 482913 »
+    try {
+      const reponse = await creerAuth().api.signInEmailOTP({ body: { email, otp: code }, headers: Astro.request.headers, asResponse: true });
+      if (reponse.ok) return redirigerAvecCookies(reponse, '/admin');
+    } catch {
+      // Code faux, expiré ou déjà utilisé : même message dans tous les cas
+    }
+    ecran = 'code';
+    erreur = 'Code incorrect ou expiré. Vérifie les 6 chiffres, ou demande un nouveau code.';
+  }
+}
+---
+
+<Admin titre="Connexion">
+  {ecran === 'email' ? (
+    <form method="post">
+      <h1>Connexion</h1>
+      <p class="aide">Tu vas recevoir un e-mail avec un code et un lien.</p>
+      {erreur && <p class="erreur" role="alert">{erreur}</p>}
+      <label for="email">Ton adresse e-mail</label>
+      <input id="email" name="email" type="email" required autocomplete="email" inputmode="email" autofocus value={email} />
+      <button class="bouton" type="submit" name="action" value="envoyer">Recevoir mon code</button>
+    </form>
+  ) : (
+    <form method="post">
+      <h1>Ton code</h1>
+      <p class="aide">
+        Si c'est la bonne adresse, un e-mail vient de partir. Tape le code à 6 chiffres, ou touche le lien dans l'e-mail.
+        <br /><small>Valable {DUREE_LIEN_MINUTES} minutes. Rien reçu ? Attends quelques minutes avant de redemander.</small>
+      </p>
+      {erreur && <p class="erreur" role="alert">{erreur}</p>}
+      <input type="hidden" name="email" value={email} />
+      <label for="code">Code à 6 chiffres</label>
+      <input id="code" name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="123 456" autofocus class="code" />
+      <button class="bouton" type="submit" name="action" value="code">Me connecter</button>
+      <a class="autre" href={PAGE_CONNEXION}>Recommencer avec une autre adresse</a>
+    </form>
+  )}
+</Admin>
+
+<style>
+  .aide { margin: 0 0 24px; color: var(--texte); line-height: 1.5; }
+  .aide small { color: var(--doux); }
+  label { display: block; margin-bottom: 8px; font-weight: 600; font-size: 15px; }
+  input {
+    width: 100%; min-height: 54px; padding: 0 16px; margin-bottom: 16px;
+    border: 1.5px solid var(--trait); border-radius: 14px; font: 500 17px 'Inter', system-ui, sans-serif; color: var(--encre);
+  }
+  input:focus { outline: none; border-color: var(--encre); }
+  .code { font-size: 28px; letter-spacing: 6px; text-align: center; font-variant-numeric: tabular-nums; }
+  .autre { display: block; margin-top: 18px; text-align: center; color: var(--doux); font-size: 14px; }
+</style>

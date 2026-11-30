@@ -1,0 +1,71 @@
+---
+// Bannière « photos en attente d'envoi » (Q75), sur les pages de l'administration.
+// À l'ouverture, s'il reste des photos gardées sur le téléphone (réseau coupé, application fermée…), elle les
+// annonce et l'envoi reprend tout seul. Elle montre aussi les photos mises de côté (refusées, étape supprimée…)
+// avec « Retirer », pour que rien ne reste caché sur le téléphone. Sur la page de l'étape concernée, la section
+// Photos suit déjà le détail : la bannière n'en parle pas. Sur la page de connexion, elle se tait (rien ne part
+// sans connexion, et les noms de lieux n'ont pas à s'y afficher).
+import { PAGE_CONNEXION } from '../../lib/acces';
+---
+
+<div class="envois-attente" data-envois-attente role="status" hidden>
+  <p data-attente hidden><span data-texte></span>
+    <button type="button" data-relancer hidden>Réessayer</button>
+    <a href={PAGE_CONNEXION} data-reconnexion hidden>Me reconnecter</a>
+  </p>
+  <p data-de-cote hidden><span data-texte-de-cote></span> <button type="button" data-retirer>Retirer</button></p>
+</div>
+
+<script>
+  import { PAGE_CONNEXION } from '../../lib/acces';
+  import { lancer, retirer, suivre } from '../../scripts/file-envoi';
+
+  const banniere = document.querySelector<HTMLElement>('[data-envois-attente]');
+  if (banniere && location.pathname !== PAGE_CONNEXION) {
+    const blocAttente = banniere.querySelector<HTMLElement>('[data-attente]')!;
+    const texte = banniere.querySelector<HTMLElement>('[data-texte]')!;
+    const relancer = banniere.querySelector<HTMLButtonElement>('[data-relancer]')!;
+    const reconnexion = banniere.querySelector<HTMLAnchorElement>('[data-reconnexion]')!;
+    const blocDeCote = banniere.querySelector<HTMLElement>('[data-de-cote]')!;
+    const texteDeCote = banniere.querySelector<HTMLElement>('[data-texte-de-cote]')!;
+    const boutonRetirer = banniere.querySelector<HTMLButtonElement>('[data-retirer]')!;
+    // La page d'une étape, avec sa section Photos (elle affiche elle-même ses photos en attente)
+    const etapeDeLaPage = Number(document.querySelector<HTMLElement>('[data-photos-etape]')?.dataset.etape ?? NaN);
+    const pluriel = (n: number, mot: string) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+    let raisonPause: 'reseau' | 'connexion' | null = null;
+    let deCoteIds: number[] = [];
+
+    suivre((e) => {
+      if (e.type === 'pause') raisonPause = e.raison;
+      if (e.type !== 'liste') return;
+      if (e.enMarche) raisonPause = null;
+      const ailleurs = e.enAttente.filter((x) => x.etapeId !== etapeDeLaPage);
+      const aEnvoyer = ailleurs.filter((x) => !x.probleme);
+      const deCote = ailleurs.filter((x) => x.probleme);
+      deCoteIds = deCote.map((x) => x.id);
+      const villes = (liste: typeof ailleurs) => [...new Set(liste.map((x) => x.ville))].join(', ');
+
+      blocAttente.hidden = aEnvoyer.length === 0;
+      const etat = raisonPause === 'reseau' ? ' · réseau indisponible' : raisonPause === 'connexion' ? ' · session expirée' : e.enMarche ? ' · envoi en cours…' : '';
+      texte.textContent = `📤 ${pluriel(aEnvoyer.length, 'photo')} en attente d'envoi (${villes(aEnvoyer)})${etat}`;
+      relancer.hidden = raisonPause !== 'reseau';
+      reconnexion.hidden = raisonPause !== 'connexion';
+
+      blocDeCote.hidden = deCote.length === 0;
+      texteDeCote.textContent = `⚠️ ${pluriel(deCote.length, 'photo')} mise${deCote.length > 1 ? 's' : ''} de côté (${villes(deCote)}) : ${deCote[0]?.probleme ?? ''}`;
+      banniere.hidden = blocAttente.hidden && blocDeCote.hidden;
+    });
+    relancer.addEventListener('click', () => lancer());
+    boutonRetirer.addEventListener('click', () => {
+      if (confirm(`Retirer ${pluriel(deCoteIds.length, 'photo')} mise${deCoteIds.length > 1 ? 's' : ''} de côté du téléphone\u00a0?`)) retirer(deCoteIds);
+    });
+    lancer(); // reprend tout de suite ce qui attendait sur le téléphone
+  }
+</script>
+
+<style>
+  .envois-attente { display: grid; gap: 6px; margin: 0 0 16px; padding: 10px 14px; border-radius: 12px; background: var(--fond-doux); font-size: 14px; font-weight: 600; }
+  .envois-attente p { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .envois-attente[hidden], .envois-attente [hidden] { display: none; }
+  .envois-attente button, .envois-attente a { margin-left: auto; padding: 4px 12px; border: 1px solid var(--trait); border-radius: 999px; background: #fff; color: var(--encre); font: inherit; font-size: 13px; text-decoration: none; cursor: pointer; }
+</style>

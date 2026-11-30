@@ -1,0 +1,22 @@
+---
+// Icône au trait (bibliothèque Lucide) d'un moyen de transport, ou du départ.
+// Rendue en SVG par le serveur : aucun JavaScript envoyé au navigateur.
+import Bus from '@lucide/astro/icons/bus';
+import Car from '@lucide/astro/icons/car';
+import House from '@lucide/astro/icons/house';
+import Plane from '@lucide/astro/icons/plane';
+import Route from '@lucide/astro/icons/route';
+import Ship from '@lucide/astro/icons/ship';
+import TrainFront from '@lucide/astro/icons/train-front';
+import type { Transport } from '../../lib/transports';
+
+interface Props {
+  transport: Transport | 'depart' | null;
+}
+const { transport } = Astro.props;
+
+const ICONES = { avion: Plane, train: TrainFront, bus: Bus, bateau: Ship, voiture: Car, autre: Route, depart: House };
+const Icone = ICONES[transport ?? 'autre'];
+---
+
+<Icone size={16} stroke-width={1.75} aria-hidden="true" class="icone" />

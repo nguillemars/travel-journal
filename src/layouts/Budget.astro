@@ -1,0 +1,73 @@
+---
+// Mise en page commune des écrans du budget : celle de l'administration, plus la barre d'onglets en bas (B12, B66).
+// La barre ne montre que ce qui existe : Tableau et Saisir (MB0), À classer avec la pastille du nombre à traiter, et Plus
+// (Import, Règles apprises ; Réservations et Export arriveront avec MB2).
+import ChartColumn from '@lucide/astro/icons/chart-column';
+import CirclePlus from '@lucide/astro/icons/circle-plus';
+import Ellipsis from '@lucide/astro/icons/ellipsis';
+import Inbox from '@lucide/astro/icons/inbox';
+import { compterAClasser } from '../db/budget';
+import Admin from './Admin.astro';
+
+interface Props {
+  titre: string;
+  onglet: 'tableau' | 'saisir' | 'a-classer' | 'plus' | null; // null : écran ouvert depuis un autre (liste, carte d'une ligne)
+}
+const { titre, onglet } = Astro.props;
+// Chaque page du budget a déjà revérifié la session du propriétaire avant d'arriver ici
+const aClasser = await compterAClasser();
+const ONGLETS = [
+  { cle: 'tableau', adresse: '/admin/budget', libelle: 'Tableau', Icone: ChartColumn },
+  { cle: 'saisir', adresse: '/admin/budget/saisir', libelle: 'Saisir', Icone: CirclePlus },
+  { cle: 'a-classer', adresse: '/admin/budget/a-classer', libelle: 'À classer', Icone: Inbox },
+  { cle: 'plus', adresse: '/admin/budget/plus', libelle: 'Plus', Icone: Ellipsis },
+] as const;
+---
+
+<Admin titre={titre} sur="Carnet de voyage · budget">
+  <slot />
+  <nav class="onglets-budget" aria-label="Budget">
+    {ONGLETS.map(({ cle, adresse, libelle, Icone }) => (
+      <a href={adresse} class:list={{ actif: onglet === cle }} aria-current={onglet === cle ? 'page' : undefined}>
+        <span class="icone"><Icone size={22} aria-hidden="true" />{cle === 'a-classer' && aClasser > 0 && <span class="pastille" aria-label={`${aClasser} à classer`}>{aClasser}</span>}</span>
+        <span>{libelle}</span>
+      </a>
+    ))}
+  </nav>
+</Admin>
+
+<style is:global>
+  /* Place pour la barre d'onglets (et le bouton Enregistrer collé au-dessus) en bas de l'écran */
+  .admin:has(.onglets-budget) { padding-top: 32px; padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+  .onglets-budget {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; display: flex; justify-content: center; gap: 8px;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--trait); background: rgba(255, 255, 255, 0.96);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  }
+  .onglets-budget a {
+    flex: 1 1 0; max-width: 120px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 54px;
+    color: var(--doux); font-size: 12px; font-weight: 500; text-decoration: none; -webkit-tap-highlight-color: transparent;
+  }
+  .onglets-budget a.actif { color: var(--accent); font-weight: 700; }
+  .onglets-budget .icone { position: relative; display: inline-flex; }
+  .onglets-budget .pastille { position: absolute; top: -6px; left: 14px; min-width: 18px; padding: 1px 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
+  /* Éléments communs aux écrans du budget */
+  .admin .budget-tete { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .admin .budget-tete h1 { margin: 0; }
+  .admin .budget-retour { display: inline-flex; align-items: center; min-height: 44px; color: var(--doux); font-size: 15px; text-decoration: none; }
+  .admin .budget-doux { margin: 0; color: var(--doux); font-size: 13px; line-height: 1.45; }
+  .admin h2.budget-section { margin: 28px 0 8px; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--doux); }
+  .admin h2.budget-section small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .admin .pastille-cat { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+  /* Grille des catégories (Saisir, carte d'une ligne) : gros boutons sur deux colonnes, pastille de couleur */
+  .admin .grille-cat { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; border: 0; }
+  .admin .case-cat {
+    position: relative; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 12px;
+    border: 1.5px solid var(--trait); border-radius: 12px; background: #fff; color: var(--encre);
+    font: 500 14px/1.2 'Inter', system-ui, sans-serif; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .admin .case-cat input { position: absolute; opacity: 0; pointer-events: none; }
+  .admin .case-cat:has(input:checked), .admin .case-cat.choisie { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-halo); font-weight: 700; }
+  .admin .case-cat:has(input:focus-visible) { outline: 2px solid var(--encre); outline-offset: 2px; }
+  .admin .case-cat.neutre { justify-content: center; color: var(--doux); background: var(--fond-doux); }
+</style>

@@ -1,0 +1,288 @@
+---
+// Section « Photos » de la page d'une étape (administration).
+// Les photos existantes, chacune avec « supprimer » ; le bouton « Ajouter des photos » (plusieurs d'un coup,
+// depuis la galerie du téléphone) ; puis une file d'envoi : compression sur le téléphone, envoi une par une
+// avec progression. Chaque photo est enregistrée dès qu'elle est arrivée.
+// File d'envoi qui SURVIT (Q75, src/scripts/file-envoi.ts) : les photos choisies sont gardées sur le téléphone
+// jusqu'à leur arrivée ; réseau coupé ou application fermée, l'envoi reprend à la prochaine ouverture.
+// Supprimer une photo se fait sans recharger la page : une file d'envoi en cours continue.
+import ImagePlus from '@lucide/astro/icons/image-plus';
+import Trash from '@lucide/astro/icons/trash';
+import type { Photo } from '../../db/schema';
+import { PAGE_CONNEXION } from '../../lib/acces';
+import { nombrePhotos } from '../../lib/photos';
+import DialogueConfirmation from './DialogueConfirmation.astro';
+
+interface Props {
+  etapeId: number;
+  ville: string;
+  photos: Photo[];
+}
+const { etapeId, ville, photos } = Astro.props;
+const urlEtape = `/admin/etapes/${etapeId}/photos`;
+---
+
+<section id="photos" class="photos" data-photos-etape data-etape={etapeId} data-envoi={urlEtape} data-ville={ville}>
+  <h2>Photos <small data-compte>{nombrePhotos(photos.length)}</small></h2>
+
+  {/* Les libellés (« Photo 2 de Kyōto », « Supprimer la photo 2 ») sont posés par le script, et renumérotés après chaque changement */}
+  <ul class="grille" data-grille>
+    {photos.map((p) => (
+      <li data-photo>
+        <img src={`/photos/${p.cleMiniature ?? p.cleR2}`} width={p.largeur} height={p.hauteur} alt={`Photo de ${ville}`} loading="lazy" decoding="async" />
+        <button type="button" class="supprimer" data-supprimer-photo={`${urlEtape}/${p.id}/supprimer`} aria-label="Supprimer cette photo">
+          <Trash size={16} aria-hidden="true" />
+        </button>
+      </li>
+    ))}
+  </ul>
+
+  {/* Modèle d'une vignette, copié par le script pour les photos ajoutées sans recharger la page */}
+  <template data-modele-vignette>
+    <li data-photo>
+      <img alt="" decoding="async" />
+      <button type="button" class="supprimer" aria-label="Supprimer cette photo"><Trash size={16} aria-hidden="true" /></button>
+    </li>
+  </template>
+
+  {/* « multiple » : on sélectionne plusieurs photos d'un coup dans la galerie (Photothèque sur iPhone) */}
+  <label class="ajouter">
+    <ImagePlus size={20} stroke-width={1.75} aria-hidden="true" />
+    <span>Ajouter des photos</span>
+    <input type="file" accept="image/*" multiple data-choisir class="visuellement-cache" />
+  </label>
+  <p class="aide">Plusieurs à la fois : elles partent une par une. Tu peux fermer l'application ou perdre le réseau&nbsp;: les photos attendent sur ton téléphone et repartent à la prochaine ouverture.</p>
+  <p class="erreur" role="alert" data-erreur-photos hidden></p>
+
+  <div class="file" data-file hidden>
+    <p class="bilan" role="status"><span data-bilan></span></p>
+    <p class="pause" data-pause hidden>
+      <span data-pause-texte></span>
+      <button type="button" class="reessayer" data-relancer hidden>Réessayer maintenant</button>
+      <a class="reessayer" data-reconnexion hidden href={PAGE_CONNEXION}>Me reconnecter</a>
+    </p>
+    <ul class="envois" data-envois></ul>
+  </div>
+
+  <DialogueConfirmation />
+</section>
+
+<script>
+  import { nombrePhotos } from '../../lib/photos';
+  import { demanderConfirmation } from '../../scripts/confirmation';
+  import { ajouterPhotos, ErreurStockage, lancer, reprendre, retirer, suivre, type EnvoiEnAttente } from '../../scripts/file-envoi';
+
+  const section = document.querySelector<HTMLElement>('[data-photos-etape]');
+
+  if (section) {
+    const urlEnvoi = section.dataset.envoi!; // pour l'adresse de suppression des photos
+    const ville = section.dataset.ville!;
+    const choisir = section.querySelector<HTMLInputElement>('[data-choisir]')!;
+    const grille = section.querySelector<HTMLUListElement>('[data-grille]')!;
+    const modele = section.querySelector<HTMLTemplateElement>('[data-modele-vignette]')!;
+    const compte = section.querySelector<HTMLElement>('[data-compte]')!;
+    const erreurPhotos = section.querySelector<HTMLElement>('[data-erreur-photos]')!;
+    const file = section.querySelector<HTMLElement>('[data-file]')!;
+    const bilan = section.querySelector<HTMLElement>('[data-bilan]')!;
+    const listeEnvois = section.querySelector<HTMLUListElement>('[data-envois]')!;
+
+    // --- Vignettes : libellés numérotés, identiques pour les anciennes et les nouvelles photos ---
+    function renumeroter() {
+      grille.querySelectorAll<HTMLLIElement>('[data-photo]').forEach((li, i) => {
+        li.querySelector('img')!.alt = `Photo ${i + 1} de ${ville}`;
+        li.querySelector('button')!.setAttribute('aria-label', `Supprimer la photo ${i + 1}`);
+      });
+      compte.textContent = nombrePhotos(grille.children.length);
+    }
+
+    // Suppression en arrière-plan (fetch) : la page ne se recharge pas, la file d'envoi continue
+    function brancherSuppression(li: HTMLLIElement) {
+      const bouton = li.querySelector<HTMLButtonElement>('button')!;
+      bouton.addEventListener('click', async () => {
+        const numero = [...grille.children].indexOf(li) + 1;
+        if (!(await demanderConfirmation(`Supprimer la photo ${numero} ?`))) return;
+        bouton.disabled = true;
+        try {
+          const reponse = await fetch(bouton.dataset.supprimerPhoto!, { method: 'POST', headers: { Accept: 'application/json' } });
+          const resultat = (await reponse.json()) as { ok: boolean; erreur?: string };
+          if (!resultat.ok) throw new Error(resultat.erreur ?? 'Suppression impossible.');
+          li.remove();
+          renumeroter();
+          erreurPhotos.hidden = true;
+        } catch (erreur) {
+          bouton.disabled = false;
+          erreurPhotos.textContent = erreur instanceof SyntaxError ? 'Suppression impossible (pas de réseau ?). Réessaie.' : (erreur as Error).message;
+          erreurPhotos.hidden = false;
+        }
+      });
+    }
+    grille.querySelectorAll<HTMLLIElement>('[data-photo]').forEach(brancherSuppression);
+    renumeroter();
+
+    function ajouterALaGrille(miniature: Blob, id: number) {
+      const li = (modele.content.firstElementChild as HTMLLIElement).cloneNode(true) as HTMLLIElement;
+      const img = li.querySelector('img')!;
+      img.src = URL.createObjectURL(miniature);
+      img.addEventListener('load', () => URL.revokeObjectURL(img.src), { once: true }); // libère la mémoire une fois affichée
+      li.querySelector<HTMLButtonElement>('button')!.dataset.supprimerPhoto = `${urlEnvoi}/${id}/supprimer`;
+      brancherSuppression(li);
+      grille.appendChild(li);
+      renumeroter();
+    }
+
+    // --- File d'envoi qui survit (Q75) : l'affichage suit les photos gardées sur le téléphone ---
+    const etapeId = Number(section.dataset.etape);
+    const pauseBloc = section.querySelector<HTMLElement>('[data-pause]')!;
+    const pauseTexte = section.querySelector<HTMLElement>('[data-pause-texte]')!;
+    const relancer = section.querySelector<HTMLButtonElement>('[data-relancer]')!;
+    const reconnexion = section.querySelector<HTMLAnchorElement>('[data-reconnexion]')!;
+    const lignes = new Map<number, HTMLLIElement>(); // une ligne par photo en attente (clé : son numéro sur le téléphone)
+
+    function creerLigne(envoi: EnvoiEnAttente) {
+      const ligne = document.createElement('li');
+      ligne.className = 'envoi';
+      const nom = document.createElement('span');
+      nom.className = 'nom';
+      nom.id = `envoi-${envoi.id}`;
+      nom.textContent = envoi.nom; // textContent : le nom du fichier ne peut pas devenir du HTML
+      const statut = document.createElement('span');
+      statut.className = 'statut';
+      statut.textContent = 'En attente';
+      const barre = document.createElement('progress');
+      barre.max = 1;
+      barre.value = 0;
+      barre.setAttribute('aria-labelledby', nom.id); // la barre est annoncée avec le nom de sa photo
+      // « Retirer » : enlève la photo de la file (et du téléphone), même si elle attend encore son tour
+      const bouton = document.createElement('button');
+      bouton.type = 'button';
+      bouton.className = 'reessayer';
+      bouton.textContent = 'Retirer';
+      bouton.setAttribute('aria-label', `Retirer ${envoi.nom} de la file d’envoi`);
+      bouton.addEventListener('click', () => retirer([envoi.id]));
+      ligne.replaceChildren(nom, statut, bouton, barre); // ligne neuve : revient à « ajouter »
+      return ligne;
+    }
+
+    const statut = (ligne: HTMLLIElement, texte: string, fraction?: number) => {
+      ligne.querySelector('.statut')!.textContent = texte;
+      if (fraction !== undefined) ligne.querySelector('progress')!.value = fraction;
+    };
+
+    // Photo refusée ou illisible : mise de côté avec son message ; « Retirer » l'enlève du téléphone
+    function montrerProbleme(ligne: HTMLLIElement, envoi: EnvoiEnAttente) {
+      ligne.classList.add('echec');
+      statut(ligne, envoi.probleme!);
+      if (ligne.querySelector('[data-reprendre]')) return;
+      // « Réessayer » : la photo reprend sa place dans la file (utile après une panne passagère du serveur)
+      const bouton = document.createElement('button');
+      bouton.type = 'button';
+      bouton.className = 'reessayer';
+      bouton.dataset.reprendre = '';
+      bouton.textContent = 'Réessayer';
+      bouton.addEventListener('click', () => {
+        bouton.remove();
+        ligne.classList.remove('echec');
+        statut(ligne, 'En attente', 0);
+        reprendre(envoi.id);
+      });
+      ligne.querySelector('progress')!.insertAdjacentElement('beforebegin', bouton);
+    }
+
+    const montrerPause = (raison: 'reseau' | 'connexion' | null, message = '') => {
+      pauseBloc.hidden = raison === null;
+      pauseTexte.textContent = message;
+      relancer.hidden = raison !== 'reseau';
+      reconnexion.hidden = raison !== 'connexion';
+    };
+
+    suivre((e) => {
+      if (e.type === 'liste') {
+        const miennes = e.enAttente.filter((x) => x.etapeId === etapeId);
+        // Les lignes suivent exactement les photos en attente : on retire celles qui sont parties, on ajoute les nouvelles
+        for (const [id, ligne] of lignes) if (!miennes.some((x) => x.id === id)) { ligne.remove(); lignes.delete(id); }
+        for (const envoi of miennes) {
+          if (!lignes.has(envoi.id)) {
+            const ligne = creerLigne(envoi);
+            lignes.set(envoi.id, ligne);
+            listeEnvois.appendChild(ligne);
+          }
+          if (envoi.probleme) montrerProbleme(lignes.get(envoi.id)!, envoi);
+        }
+        const aEnvoyer = miennes.filter((x) => !x.probleme).length;
+        const deCote = miennes.length - aEnvoyer;
+        file.hidden = miennes.length === 0;
+        bilan.textContent = miennes.length === 0 ? '' : [
+          aEnvoyer > 0 ? `${aEnvoyer} photo${aEnvoyer > 1 ? 's' : ''} en attente d'envoi${e.enMarche ? ' · envoi en cours' : ''}` : '',
+          deCote > 0 ? `${deCote} mise${deCote > 1 ? 's' : ''} de côté` : '',
+        ].filter(Boolean).join(' · ');
+        if (e.enMarche) montrerPause(null); // l'envoi a repris
+        // File arrêtée (pause ou fin) : les photos non parties redeviennent « En attente » (pas un « Envoi… » figé)
+        else for (const envoi of miennes) if (!envoi.probleme) statut(lignes.get(envoi.id)!, 'En attente', 0);
+      }
+      if (e.type === 'progression') {
+        const ligne = lignes.get(e.id);
+        if (ligne) statut(ligne, e.etape === 'compression' ? 'Compression…' : `Envoi… ${Math.round(e.fraction * 100)}\u00a0%`, e.fraction);
+      }
+      if (e.type === 'envoyee' && e.envoi.etapeId === etapeId) ajouterALaGrille(e.miniature, e.photoId);
+      if (e.type === 'pause') montrerPause(e.raison, e.message);
+    });
+
+    relancer.addEventListener('click', () => lancer());
+
+    choisir.addEventListener('change', async () => {
+      const fichiers = [...(choisir.files ?? [])];
+      choisir.value = ''; // permet de rechoisir les mêmes photos plus tard
+      if (fichiers.length === 0) return;
+      erreurPhotos.hidden = true;
+      try {
+        await ajouterPhotos(etapeId, ville, fichiers); // d'abord gardées sur le téléphone, puis envoyées
+      } catch (erreur) {
+        erreurPhotos.textContent = erreur instanceof ErreurStockage ? erreur.message : 'Impossible de garder les photos sur le téléphone. Réessaie.';
+        erreurPhotos.hidden = false;
+      }
+    });
+
+    // À l'ouverture de la page : reprendre ce qui attendait sur le téléphone
+    lancer();
+  }
+</script>
+
+<style>
+  .photos { display: grid; gap: 12px; margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--trait); scroll-margin-top: 16px; }
+  h2 { margin: 0; font-size: 20px; }
+  h2 small { font-size: 14px; font-weight: 400; color: var(--doux); }
+  .grille { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .grille:empty { display: none; }
+  .grille :global(li) { position: relative; }
+  .grille :global(img) { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: var(--fond-doux); }
+  .grille :global(.supprimer) {
+    position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 44px; height: 44px;
+    border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.85); color: var(--erreur); cursor: pointer;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.2);
+  }
+  .grille :global(.supprimer:disabled) { opacity: 0.5; }
+  .ajouter {
+    display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 56px;
+    border: 1.5px dashed var(--trait-fort); border-radius: 14px; font: 600 16px 'Inter', system-ui, sans-serif; color: var(--encre); cursor: pointer;
+  }
+  .ajouter:focus-within { outline: 2px solid var(--encre); outline-offset: 2px; }
+  .aide { margin: -4px 0 0; font-size: 13px; color: var(--doux); }
+  .erreur[hidden], .file[hidden] { display: none; }
+  .bilan { margin: 0; font-weight: 600; }
+  .pause { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--doux); }
+  .pause[hidden] { display: none; }
+  .pause .reessayer { padding: 6px 12px; border: 1px solid var(--trait); border-radius: 999px; background: #fff; color: var(--encre); font: inherit; font-size: 13px; text-decoration: none; cursor: pointer; }
+  .pause .reessayer[hidden] { display: none; }
+  .envois { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+  .envois :global(.envoi) { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; padding: 10px 12px; border: 1px solid var(--trait); border-radius: 12px; font-size: 13px; }
+  .envois :global(.nom) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .envois :global(.statut) { color: var(--doux); }
+  .envois :global(progress) { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--accent); }
+  .envois :global(.faite .statut) { color: var(--encre); }
+  .envois :global(.echec) { border-color: var(--erreur); background: var(--erreur-fond); }
+  .envois :global(.echec .statut) { color: var(--erreur); }
+  .envois :global(.reessayer) {
+    grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; min-height: 44px;
+    border: 1.5px solid var(--erreur); border-radius: 10px; background: #fff; color: var(--erreur); font-weight: 600; text-decoration: none; cursor: pointer;
+  }
+</style>

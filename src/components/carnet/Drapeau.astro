@@ -1,0 +1,33 @@
+---
+// Petit drapeau d'un pays, d'après son code ISO à 2 lettres (« JP »).
+// Dessin SVG (bibliothèque country-flag-icons) plutôt qu'emoji : les emojis drapeaux
+// ne s'affichent pas sous Windows (on y verrait juste « JP »).
+import * as DRAPEAUX from 'country-flag-icons/string/3x2';
+
+interface Props {
+  code: string | null;
+  pays: string; // pour le texte alternatif, ex. « Japon »
+}
+const { code, pays } = Astro.props;
+const svg = code ? (DRAPEAUX as Record<string, string>)[code.toUpperCase()] : undefined;
+---
+
+{svg && <span class="drapeau" role="img" aria-label={`Drapeau : ${pays}`} set:html={svg} />}
+
+<style>
+  .drapeau {
+    display: inline-block;
+    width: 1.2em;
+    aspect-ratio: 3 / 2;
+    margin-left: 0.35em;
+    vertical-align: -0.05em;
+    border-radius: 2px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12); /* fin contour : les drapeaux blancs restent visibles */
+  }
+  .drapeau :global(svg) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>

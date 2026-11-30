@@ -1,0 +1,122 @@
+---
+// Carte du pays sur la page d'une étape (MapLibre + fond OpenFreeMap, gratuit et sans clé).
+// Montre les étapes du même pays : celle de la page clignote, les autres sont cliquables (lien vers leur page),
+// et chaque trajet porte l'icône de son transport. Le script est dans src/scripts/carte-pays.ts.
+import { TRANSPORTS } from '../../lib/transports';
+import type { CartePays } from '../../lib/parcours';
+import IconeTransport from './IconeTransport.astro';
+
+interface Props {
+  carte: CartePays;
+  pays: string;
+}
+const { carte, pays } = Astro.props;
+---
+
+<figure class="carte-pays">
+  <div class="carte" data-carte-pays={JSON.stringify(carte)} role="region" aria-label={`Carte des étapes : ${pays}`}></div>
+  {carte.points.length > 1 && <figcaption>Touchez ou cliquez une étape pour l'ouvrir</figcaption>}
+</figure>
+
+{/* Les icônes de transport, rendues par le serveur, que le script copie au milieu de chaque trajet */}
+{TRANSPORTS.map((t) => (
+  <template data-icone-trajet={t}><IconeTransport transport={t} /></template>
+))}
+
+<script>
+  import { initialiserCartePays } from '../../scripts/carte-pays';
+
+  const el = document.querySelector<HTMLElement>('[data-carte-pays]');
+  if (el) initialiserCartePays(el);
+</script>
+
+<style>
+  .carte-pays {
+    margin: 0 0 24px;
+  }
+  .carte {
+    height: 300px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #f1f5f9;
+  }
+  @media (min-width: 720px) {
+    .carte { height: 380px; }
+  }
+  figcaption {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--doux);
+  }
+
+  /* Crédits de la carte : obligatoires, mais discrets (une ligne, petit texte) */
+  .carte :global(.maplibregl-ctrl-attrib) {
+    font-size: 10px;
+    line-height: 1.4;
+    background: rgba(255, 255, 255, 0.75);
+  }
+
+  /* Repères posés par le script (d'où :global) */
+  :global(.cp-etape) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    text-decoration: none;
+    color: var(--encre);
+    font: 600 12px/1 'Inter', system-ui, sans-serif;
+    white-space: nowrap;
+  }
+  :global(.cp-point) {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--encre);
+    border: 2.5px solid #fff;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.3);
+  }
+  :global(.cp-nom) {
+    padding: 4px 7px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.15);
+  }
+  :global(a.cp-etape:hover .cp-nom) {
+    background: var(--encre);
+    color: #fff;
+  }
+  /* L'étape de la page : point corail qui clignote */
+  :global(.cp-actuelle .cp-point) {
+    position: relative;
+    width: 14px;
+    height: 14px;
+    background: var(--accent);
+  }
+  :global(.cp-actuelle .cp-point::after) {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 2px solid rgba(244, 63, 94, 0.7);
+    animation: cp-onde 1.6s ease-out infinite;
+  }
+  @keyframes cp-onde {
+    from { transform: scale(1); opacity: 1; }
+    to { transform: scale(2.6); opacity: 0; }
+  }
+  /* Icône du transport au milieu du trajet */
+  :global(.cp-trajet) {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #fff;
+    border: 1.5px solid var(--trait);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.15);
+  }
+  :global(.cp-trajet svg) {
+    width: 14px;
+    height: 14px;
+    color: var(--encre);
+  }
+</style>

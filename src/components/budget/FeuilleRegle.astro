@@ -1,0 +1,62 @@
+---
+// Panneau qui monte du bas après le choix d'une catégorie (spec §3 « À classer », B8, B19) :
+// « Ce commerçant à chaque fois, ou cette ligne seulement ? ». À placer une fois par page.
+// Il s'ouvre pour les boutons marqués data-commercant d'un formulaire data-classer (ligne importée d'un vrai commerçant :
+// jamais pour un intermédiaire, une plateforme ou une saisie). Sans JavaScript, le choix vaut pour cette ligne seulement.
+---
+
+<dialog class="feuille-regle" data-feuille-regle aria-labelledby="feuille-regle-question">
+  <p class="rappel" data-rappel></p>
+  <h2 id="feuille-regle-question">Ce commerçant à chaque fois, ou cette ligne seulement ?</h2>
+  <button type="button" class="gros accent" data-tout>À chaque fois<small data-autres></small></button>
+  <button type="button" class="gros" data-ligne>Cette ligne seulement</button>
+  <button type="button" class="lien-secondaire" data-fermer>Annuler</button>
+</dialog>
+
+<script>
+  const feuille = document.querySelector<HTMLDialogElement>('[data-feuille-regle]');
+  if (feuille) {
+    const rappel = feuille.querySelector<HTMLElement>('[data-rappel]')!;
+    const autres = feuille.querySelector<HTMLElement>('[data-autres]')!;
+    let enAttente: { formulaire: HTMLFormElement; bouton: HTMLButtonElement } | null = null;
+
+    const envoyer = (portee: 'tout' | 'ligne') => {
+      if (!enAttente) return;
+      const { formulaire, bouton } = enAttente;
+      formulaire.querySelector<HTMLInputElement>('input[name=portee]')!.value = portee;
+      formulaire.dataset.confirme = '1';
+      feuille.close();
+      formulaire.requestSubmit(bouton);
+    };
+    feuille.querySelector('[data-tout]')!.addEventListener('click', () => envoyer('tout'));
+    feuille.querySelector('[data-ligne]')!.addEventListener('click', () => envoyer('ligne'));
+    feuille.querySelector('[data-fermer]')!.addEventListener('click', () => feuille.close());
+
+    document.querySelectorAll<HTMLFormElement>('form[data-classer]').forEach((formulaire) =>
+      formulaire.addEventListener('submit', (ev) => {
+        const bouton = (ev as SubmitEvent).submitter as HTMLButtonElement | null;
+        if (formulaire.dataset.confirme || !bouton?.dataset.commercant) return;
+        ev.preventDefault();
+        enAttente = { formulaire, bouton };
+        // textContent : aucun texte du relevé ne peut devenir du code dans la page
+        rappel.textContent = `${bouton.dataset.commercant} → ${bouton.dataset.libelle}`;
+        const n = Number(bouton.dataset.autres ?? 0);
+        // Les autres lignes de ce commerçant que la règle réécrira : pas encore classées, ou déjà classées par une règle
+        autres.textContent = n > 1 ? `et ses ${n} autres lignes (sauf celles classées à la main), puis les suivantes` : n === 1 ? 'et son autre ligne (sauf si classée à la main), puis les suivantes' : 'et ses prochaines lignes';
+        feuille.showModal();
+      }),
+    );
+  }
+</script>
+
+<style>
+  .feuille-regle { width: 100%; max-width: 480px; margin: auto auto 0; padding: 20px 20px calc(24px + env(safe-area-inset-bottom)); border: 0; border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(15, 23, 42, 0.2); }
+  .feuille-regle::backdrop { background: rgba(15, 23, 42, 0.35); }
+  .rappel { margin: 0; color: var(--doux); font-size: 13px; overflow-wrap: anywhere; }
+  h2 { margin: 4px 0 16px; font-size: 20px; letter-spacing: -0.01em; }
+  .gros { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; width: 100%; min-height: 56px; margin-bottom: 8px; padding: 8px 16px; border: 1.5px solid var(--trait); border-radius: 14px; background: #fff; color: var(--encre); font: 600 16px 'Inter', system-ui, sans-serif; text-align: left; cursor: pointer; }
+  .gros small { color: var(--doux); font-size: 12px; font-weight: 400; }
+  .gros.accent { border-color: var(--accent); background: var(--accent); color: #fff; }
+  .gros.accent small { color: rgba(255, 255, 255, 0.85); }
+  .lien-secondaire { width: 100%; border: 0; background: none; font: 15px 'Inter', system-ui, sans-serif; cursor: pointer; }
+</style>

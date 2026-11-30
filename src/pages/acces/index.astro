@@ -1,0 +1,82 @@
+---
+// Demande d'accès au carnet privé (Q77) : prénom + adresse e-mail. Le propriétaire est prévenu et accepte ;
+// le lecteur reçoit alors un lien d'accès (120 jours). Déjà accepté : un nouveau lien part directement (Q79).
+// La réponse est toujours la même, quelle que soit l'adresse (on ne dit pas qui a déjà accès).
+import { env, waitUntil } from 'cloudflare:workers';
+import { reserverEnvoi } from '../../db/envois-connexion';
+import { demanderAcces, lecteurDuCookie } from '../../db/lecteurs';
+import Base from '../../layouts/Base.astro';
+import { carnetPrive, COOKIE_LECTEUR } from '../../lib/acces';
+import { TITRE_CARNET } from '../../lib/carnet';
+import { empreinteAppareil } from '../../lib/connexion';
+import { lireDemandeAcces, PRENOM_MAX } from '../../lib/lecteurs';
+
+// Carnet ouvert, ou lecteur qui a déjà accès : direction le carnet
+if (!carnetPrive(env.CARNET_PRIVE) || (await lecteurDuCookie(Astro.cookies.get(COOKIE_LECTEUR)?.value))) return Astro.redirect('/', 303);
+
+let envoyee: string | null = null; // le prénom, une fois la demande partie
+let valeurs = { prenom: '', email: '' };
+let erreurs: { prenom?: string; email?: string } = {};
+
+if (Astro.request.method === 'POST') {
+  const formulaire = await Astro.request.formData().catch(() => new FormData());
+  const lu = lireDemandeAcces(formulaire);
+  if (lu.ok) {
+    envoyee = lu.prenom;
+    // Même limite que les e-mails de connexion (5 par quart d'heure et par appareil, 30 par jour) : pas d'abus possible.
+    // Le travail (base + e-mails) se fait en parallèle de la réponse : même délai de réponse pour toutes les adresses.
+    waitUntil(
+      (async () => {
+        const appareil = await empreinteAppareil(Astro.request.headers.get('CF-Connecting-IP'), env.BETTER_AUTH_SECRET);
+        if (await reserverEnvoi(appareil, Date.now(), 'lecteurs')) await demanderAcces(lu.prenom, lu.email);
+      })().catch((erreur) => console.error('Demande d’accès : échec', erreur)),
+    );
+  } else {
+    valeurs = lu.valeurs;
+    erreurs = lu.erreurs;
+  }
+}
+---
+
+<Base titre={`Carnet privé · ${TITRE_CARNET}`}>
+  <main class="acces">
+    <p class="sur">Carnet de voyage</p>
+    <h1>{TITRE_CARNET}</h1>
+    {envoyee ? (
+      <div class="merci" role="status">
+        <p><b>Merci {envoyee}&nbsp;!</b></p>
+        <p>Ta demande est partie. Dès qu'elle sera acceptée, tu recevras un lien par e-mail pour ouvrir le carnet.</p>
+        <p class="aide">Rien reçu après quelques jours&nbsp;? Regarde dans les courriers indésirables, ou redemande ici.</p>
+      </div>
+    ) : (
+      <>
+        <p class="intro">Ce carnet est privé. Indique ton prénom et ton adresse e-mail&nbsp;: dès que ta demande sera acceptée, tu recevras un lien pour l'ouvrir.</p>
+        <form method="post" class="formulaire">
+          <label for="prenom">Prénom</label>
+          <input id="prenom" name="prenom" type="text" autocomplete="given-name" required maxlength={PRENOM_MAX} value={valeurs.prenom} {...(erreurs.prenom ? { 'aria-invalid': 'true', 'aria-describedby': 'erreur-prenom' } : {})} />
+          {erreurs.prenom && <p class="erreur" id="erreur-prenom">{erreurs.prenom}</p>}
+          <label for="email">Adresse e-mail</label>
+          <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required value={valeurs.email} {...(erreurs.email ? { 'aria-invalid': 'true', 'aria-describedby': 'erreur-email' } : {})} />
+          {erreurs.email && <p class="erreur" id="erreur-email">{erreurs.email}</p>}
+          <button type="submit">Demander l'accès</button>
+        </form>
+        <p class="aide">Déjà accepté&nbsp;? Indique la même adresse&nbsp;: un nouveau lien te sera envoyé.</p>
+      </>
+    )}
+  </main>
+</Base>
+
+<style>
+  .acces { max-width: 440px; margin: 0 auto; padding: 56px 20px 80px; }
+  .sur { margin: 0; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--doux); }
+  h1 { margin: 6px 0 20px; font-size: 30px; line-height: 1.15; }
+  .intro { margin: 0 0 24px; color: var(--texte); line-height: 1.5; }
+  .formulaire { display: grid; gap: 8px; }
+  label { font-size: 14px; font-weight: 600; margin-top: 8px; }
+  input { min-height: 48px; padding: 0 14px; border: 1.5px solid var(--trait); border-radius: 12px; font: 400 16px 'Inter', system-ui, sans-serif; }
+  input[aria-invalid='true'] { border-color: var(--erreur); }
+  button { margin-top: 16px; min-height: 52px; border: 0; border-radius: 14px; background: var(--encre); color: #fff; font: 600 16px 'Inter', system-ui, sans-serif; cursor: pointer; }
+  .erreur { margin: 0; font-size: 13px; color: var(--erreur); }
+  .aide { margin: 20px 0 0; font-size: 13px; color: var(--doux); }
+  .merci p { margin: 0 0 12px; line-height: 1.5; }
+</style>

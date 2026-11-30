@@ -1,0 +1,60 @@
+---
+// Une ligne « [icône] Train · 74 km depuis Osaka » (le trajet qui mène à une étape),
+// ou « [icône] Départ · Paris · 7 nov. » pour le point de départ.
+//
+// surFrise : l'icône est posée dans une pastille ronde SUR la ligne verticale de la frise (variante C du prototype).
+// Sans surFrise (ex. en-tête de la page d'une étape) : l'icône reste simplement devant le texte.
+import type { Etape } from '../../db/schema';
+import { jour, km, LIBELLES_TRANSPORT, type Trajet } from '../../lib/parcours';
+import Drapeau from './Drapeau.astro';
+import IconeTransport from './IconeTransport.astro';
+
+type Props = { surFrise?: boolean } & ({ trajet: Trajet; depart?: never } | { depart: Etape; trajet?: never });
+const { trajet, depart, surFrise = false } = Astro.props;
+---
+
+<p class:list={['trajet', { 'sur-frise': surFrise }]}>
+  <span class="signe"><IconeTransport transport={depart ? 'depart' : trajet.transport} /></span>
+  {trajet && <span>{trajet.transport ? LIBELLES_TRANSPORT[trajet.transport] : 'Trajet'} · {km(trajet.km)} depuis {trajet.depuis.ville}</span>}
+  {depart && <span>Départ · <b>{depart.ville}</b><Drapeau code={depart.codePays} pays={depart.pays} /> · {jour(depart.dateDebut)}</span>}
+</p>
+
+<style>
+  .trajet {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    margin: 0;
+    font-size: 13px;
+    color: var(--doux);
+  }
+  .signe {
+    display: grid;
+    place-items: center;
+  }
+  b {
+    color: var(--encre);
+    font-weight: 600;
+  }
+
+  /* Pastille ronde centrée sur la ligne verticale de la frise.
+     La ligne est à 6 px du bord de la frise, le texte commence 24 px plus loin : -24 + 6 - 14 (demi-pastille) = -32 px. */
+  .sur-frise .signe {
+    position: absolute;
+    left: -32px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: #fff;
+    border: 1.5px solid var(--trait);
+  }
+  .sur-frise .signe :global(.icone) {
+    width: 14px;
+    height: 14px;
+    color: var(--encre);
+  }
+</style>

@@ -1,0 +1,215 @@
+---
+// Budget · Réservations à venir (spec §3 « Réservations à venir », B17, B60, MB2) : ce qui est réservé mais pas encore
+// prélevé. Elles comptent dans « Engagé pour la suite », jamais dans les totaux. À l'import, une ligne de la même
+// plateforme (écart de 5 % au plus) leur est associée ; « Payée sur place » les transforme en saisie du jour.
+// Les actions sont des formulaires envoyés à cette même page (POST), puis retour à la liste avec un message.
+import DialogueConfirmation from '../../../components/admin/DialogueConfirmation.astro';
+import CarteEngage from '../../../components/budget/CarteEngage.astro';
+import { contexteBudget } from '../../../db/budget';
+import { ajouterReservation, chargerAssociees, chargerAVenir, payeeSurPlace, recalculerEstimations, supprimerReservation } from '../../../db/budget-reservations';
+import Budget from '../../../layouts/Budget.astro';
+import { PAGE_CONNEXION } from '../../../lib/acces';
+import { BUDGET_DU_VOYAGE, CATEGORIES_PAYS, CATEGORIES_VOYAGE, COULEURS_CATEGORIE, LIBELLES_CATEGORIE } from '../../../lib/budget/categories';
+import { DEVISE_DU_PAYS, DEVISES_CONNUES, nomDuPays } from '../../../lib/budget/devises';
+import { euros, montantEnDevise } from '../../../lib/budget/montants';
+import { nomDe, paysEnCours } from '../../../lib/budget/rattachement';
+import { type ErreursReservation, libellePlateforme, lireReservation, PLATEFORMES_RESERVATION, totalEngage } from '../../../lib/budget/reservations';
+import { lireIdentifiant } from '../../../lib/identifiants';
+import { jour } from '../../../lib/parcours';
+import { accesBudget } from '../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const { voyage, aujourdhui } = await contexteBudget();
+let erreur: string | null = null;
+let erreurs: ErreursReservation = {};
+let saisi: Record<string, string> = {};
+if (Astro.request.method === 'POST') {
+  const formulaire = await Astro.request.formData().catch(() => new FormData());
+  const action = String(formulaire.get('action') ?? '');
+  const id = lireIdentifiant(String(formulaire.get('id') ?? ''));
+  const retour = (fait: string) => Astro.redirect(`/admin/budget/reservations?fait=${fait}`, 303);
+  if (action === 'ajouter') {
+    saisi = Object.fromEntries(['plateforme', 'montant', 'devise', 'categorie', 'pays', 'date', 'note'].map((c) => [c, String(formulaire.get(c) ?? '')]));
+    const lu = lireReservation(saisi, voyage);
+    if (lu.ok) {
+      await ajouterReservation(lu.reservation, aujourdhui);
+      return retour('ajoutee');
+    }
+    erreurs = lu.erreurs;
+    erreur = 'Réservation non enregistrée : vérifie les champs signalés.';
+  } else if (action === 'payee' && id !== null) {
+    if (await payeeSurPlace(id, voyage, aujourdhui)) return retour('payee');
+    erreur = 'Cette réservation n’est plus à venir.';
+  } else if (action === 'supprimer' && id !== null) {
+    if (await supprimerReservation(id)) return retour('supprimee');
+    erreur = 'Cette réservation n’existe plus.';
+  } else {
+    erreur = 'Action impossible.';
+  }
+}
+
+await recalculerEstimations(aujourdhui);
+const [aVenir, associees] = await Promise.all([chargerAVenir(), chargerAssociees()]);
+const engage = totalEngage(aVenir);
+const MESSAGES: Record<string, string> = {
+  ajoutee: 'Réservation ajoutée.',
+  payee: 'Payée sur place : elle est devenue une saisie du jour, dans le Tableau.',
+  supprimee: 'Réservation supprimée.',
+};
+const message = MESSAGES[Astro.url.searchParams.get('fait') ?? ''] ?? null;
+
+// Pays proposés : ceux du carnet (ordre du voyage), puis les voisins probables, puis le budget du voyage
+const enCours = paysEnCours(voyage);
+const autresPays = Object.keys(DEVISE_DU_PAYS).filter((c) => !voyage.pays.some((p) => p.cle === c)).map((c) => ({ cle: c, nom: nomDuPays(c) })).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+const deviseParDefaut = saisi.devise || (enCours ? DEVISE_DU_PAYS[enCours] : undefined) || 'EUR';
+const paysParDefaut = saisi.pays || enCours || '';
+const ouvert = aVenir.length === 0 || Object.keys(erreurs).length > 0;
+---
+
+<Budget titre="Réservations à venir" onglet="plus">
+  <a class="budget-retour" href="/admin/budget/plus">‹ Plus</a>
+  <h1>Réservations à venir</h1>
+  <p class="budget-doux">Réservé, pas encore prélevé : compté dans « Engagé pour la suite », jamais dans les totaux. À l’import, la ligne de la même plateforme leur est associée.</p>
+  {message && <p class="annonce" role="status">{message}</p>}
+  {erreur && <p class="erreur" role="alert">{erreur}</p>}
+
+  <CarteEngage engage={engage} />
+
+  {aVenir.length > 0 && (
+    <ul class="reservations">
+      {aVenir.map((r) => (
+        <li>
+          <p class="ligne1">
+            <b>{libellePlateforme(r.plateforme)}</b>
+            <span class="montant">{montantEnDevise(r.montantOrigine, r.devise)}</span>
+          </p>
+          <p class="budget-doux">
+            <span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[r.categorie]}`} /> {LIBELLES_CATEGORIE[r.categorie]} · {nomDe(r.pays, voyage)}
+            {r.devise !== 'EUR' && (r.montantEurEstime !== null ? ` · ≈ ${euros(r.montantEurEstime)}` : ' · taux en attente')}
+            {r.datePrelevement && ` · prélèvement le ${jour(r.datePrelevement)}`}
+          </p>
+          {r.note && <p class="note">{r.note}</p>}
+          <div class="actions">
+            <form method="post" data-payee>
+              <input type="hidden" name="action" value="payee" /><input type="hidden" name="id" value={r.id} />
+              <button class="bouton secondaire" type="submit">Payée sur place</button>
+            </form>
+            <form method="post" data-supprimer={libellePlateforme(r.plateforme)}>
+              <input type="hidden" name="action" value="supprimer" /><input type="hidden" name="id" value={r.id} />
+              <button class="bouton secondaire danger" type="submit">Supprimer</button>
+            </form>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )}
+
+  <details class="ajouter" open={ouvert}>
+    <summary>+ Ajouter une réservation</summary>
+    <form method="post" class="formulaire" novalidate>
+      <input type="hidden" name="action" value="ajouter" />
+      <label>Plateforme
+        <select name="plateforme" required>
+          {PLATEFORMES_RESERVATION.map((p) => <option value={p} selected={saisi.plateforme === p}>{libellePlateforme(p)}</option>)}
+        </select>
+        {erreurs.plateforme && <span class="champ-erreur">{erreurs.plateforme}</span>}
+      </label>
+      <div class="deux">
+        <label>Montant
+          <input name="montant" inputmode="decimal" autocomplete="off" placeholder="0,00" value={saisi.montant ?? ''} required />
+          {erreurs.montant && <span class="champ-erreur">{erreurs.montant}</span>}
+        </label>
+        <label>Devise
+          <select name="devise">{DEVISES_CONNUES.map((d) => <option value={d} selected={d === deviseParDefaut}>{d}</option>)}</select>
+          {erreurs.devise && <span class="champ-erreur">{erreurs.devise}</span>}
+        </label>
+      </div>
+      <label>Catégorie
+        <select name="categorie">
+          {[...CATEGORIES_PAYS, ...CATEGORIES_VOYAGE].map((c) => <option value={c} selected={(saisi.categorie || 'hebergement') === c}>{LIBELLES_CATEGORIE[c]}</option>)}
+        </select>
+        {erreurs.categorie && <span class="champ-erreur">{erreurs.categorie}</span>}
+      </label>
+      <label>Pays <small>(Voyage : toujours dans le budget du voyage)</small>
+        <select name="pays">
+          {voyage.pays.map((p) => <option value={p.cle} selected={paysParDefaut === p.cle}>{p.nom}</option>)}
+          <optgroup label="Autres pays">
+            {autresPays.map((p) => <option value={p.cle} selected={paysParDefaut === p.cle}>{p.nom}</option>)}
+          </optgroup>
+          <option value={BUDGET_DU_VOYAGE} selected={paysParDefaut === BUDGET_DU_VOYAGE}>Budget du voyage</option>
+        </select>
+        {erreurs.pays && <span class="champ-erreur">{erreurs.pays}</span>}
+      </label>
+      <label>Date de prélèvement <small>(si elle est connue)</small>
+        <input type="date" name="date" value={saisi.date ?? ''} />
+        {erreurs.date && <span class="champ-erreur">{erreurs.date}</span>}
+      </label>
+      <label>Note <small>(facultative)</small>
+        <input name="note" maxlength="200" autocomplete="off" value={saisi.note ?? ''} />
+        {erreurs.note && <span class="champ-erreur">{erreurs.note}</span>}
+      </label>
+      <button class="bouton" type="submit">Ajouter</button>
+    </form>
+  </details>
+
+  {associees.length > 0 && (
+    <>
+      <h2 class="budget-section">Déjà payées <small>(associées à une ligne)</small></h2>
+      <ul class="associees">
+        {associees.map((a) => (
+          <li>
+            <a href={`/admin/budget/lignes/${a.ligneId}`}>
+              <span>{libellePlateforme(a.plateforme)}{a.note && ` · ${a.note}`}</span>
+              <small>{a.source === 'saisie' ? 'Payée sur place' : 'Ligne importée'} · {jour(a.dateAchat)}{a.montantEur !== null && ` · ${euros(a.montantEur, { auCentime: true })}`}</small>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </>
+  )}
+  <DialogueConfirmation />
+</Budget>
+
+<script>
+  import { demanderConfirmation } from '../../../scripts/confirmation';
+
+  document.querySelectorAll<HTMLFormElement>('form[data-supprimer]').forEach((formulaire) =>
+    formulaire.addEventListener('submit', async (ev) => {
+      if (formulaire.dataset.confirme) return;
+      ev.preventDefault();
+      if (!(await demanderConfirmation(`Supprimer cette réservation ${formulaire.dataset.supprimer} ?`))) return;
+      formulaire.dataset.confirme = '1';
+      formulaire.requestSubmit();
+    }),
+  );
+  // « Payée sur place » : un seul envoi, même avec deux touchers rapides
+  document.querySelectorAll<HTMLFormElement>('form[data-payee]').forEach((formulaire) =>
+    formulaire.addEventListener('submit', () => { formulaire.querySelector('button')?.setAttribute('disabled', ''); }),
+  );
+</script>
+
+<style>
+  .reservations { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 10px; }
+  .reservations li { padding: 12px 14px; border: 1.5px solid var(--trait); border-radius: 14px; background: #fff; }
+  .reservations p { margin: 0; }
+  .ligne1 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px !important; }
+  .montant { flex: none; font-weight: 700; }
+  .budget-doux .pastille-cat { display: inline-block; vertical-align: middle; }
+  .note { margin-top: 4px !important; font-size: 14px; overflow-wrap: anywhere; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .actions .bouton { width: 100%; }
+  .danger { color: var(--erreur) !important; }
+  .ajouter { margin-top: 18px; border: 1.5px solid var(--trait); border-radius: 14px; }
+  .ajouter summary { display: flex; align-items: center; min-height: 48px; padding: 0 14px; color: var(--accent); font-weight: 600; cursor: pointer; list-style: none; }
+  .ajouter summary::-webkit-details-marker { display: none; }
+  .formulaire { display: grid; gap: 12px; padding: 0 14px 14px; }
+  .formulaire label { display: grid; gap: 4px; font-size: 13px; color: var(--doux); }
+  .formulaire input, .formulaire select { width: 100%; min-height: 44px; padding: 0 10px; border: 1.5px solid var(--trait); border-radius: 12px; background: #fff; font: 16px 'Inter', system-ui, sans-serif; color: var(--encre); }
+  .deux { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
+  .champ-erreur { color: var(--erreur); font-size: 13px; }
+  .associees { list-style: none; margin: 0; padding: 0; }
+  .associees a { display: grid; gap: 2px; min-height: 48px; padding: 8px 0; border-bottom: 1px solid var(--trait); color: var(--encre); text-decoration: none; font-size: 14px; }
+  .associees small { color: var(--doux); font-size: 12px; }
+</style>

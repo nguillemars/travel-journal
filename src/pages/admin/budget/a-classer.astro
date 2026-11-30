@@ -1,0 +1,192 @@
+---
+// Budget · À classer (spec §3 « À classer », variante A du prototype, B8) : une ligne à la fois, avec un compteur et une barre
+// de progression. La catégorie suggérée en tête, puis les catégories des pays, Voyage, Transfert et Exclu.
+// Après le choix, « à chaque fois ou cette ligne seulement ? » (FeuilleRegle). Jour de bascule : deux gros boutons de pays.
+// Une ligne est À classer quand il lui manque son statut, sa catégorie ou un pays sûr (calcul : src/lib/budget/classement.ts).
+import FeuilleRegle from '../../../components/budget/FeuilleRegle.astro';
+import { chargerLigne, chargerLignes, contexteBudget, rattacherLigne } from '../../../db/budget';
+import { classerLigne } from '../../../db/budget-regles';
+import Budget from '../../../layouts/Budget.astro';
+import { PAGE_CONNEXION } from '../../../lib/acces';
+import { BUDGET_DU_VOYAGE, CATEGORIES_PAYS, CATEGORIES_VOYAGE, type Choix, COULEURS_CATEGORIE, estCategorie, estChoix, LIBELLES_CATEGORIE, LIBELLES_SOURCE } from '../../../lib/budget/categories';
+import { autresLignesDuCommercant, fileAClasser } from '../../../lib/budget/classement';
+import { estIntermediaire, plateformeDe, suggestion } from '../../../lib/budget/commercant';
+import { euros, montantEnDevise } from '../../../lib/budget/montants';
+import { nomDe, paysDArrivee, rattacher } from '../../../lib/budget/rattachement';
+import { lendemain, lireRattachement } from '../../../lib/budget/saisie';
+import { lireIdentifiant } from '../../../lib/identifiants';
+import { jour } from '../../../lib/parcours';
+import { accesBudget } from '../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const { voyage, aujourdhui } = await contexteBudget();
+let erreur: string | null = null;
+// Nombre de lignes déjà classées pendant cette séance : le compteur « 3 / 17 » et la barre avancent (la file, elle, raccourcit)
+const faites = Math.min(lireIdentifiant(Astro.url.searchParams.get('faites') ?? undefined) ?? 0, 100000);
+
+if (Astro.request.method === 'POST') {
+  const formulaire = await Astro.request.formData().catch(() => new FormData());
+  const id = lireIdentifiant(String(formulaire.get('id') ?? ''));
+  const action = String(formulaire.get('action') ?? '');
+  let fait = false;
+  if (id !== null && action === 'classer') {
+    const valeur = String(formulaire.get('valeur') ?? '');
+    const portee = formulaire.get('portee') === 'tout' ? 'tout' : 'ligne';
+    if (estChoix(valeur)) fait = await classerLigne(id, valeur, portee);
+  } else if (id !== null && (action === 'pays' || action === 'rattacher')) {
+    // Jour de bascule (« pays ») : seul le pays change, la date choisie à la main est gardée
+    const date = action === 'pays' ? ((await chargerLigne(id))?.dateManuelle ?? '') : String(formulaire.get('date') ?? '');
+    const lu = lireRattachement(String(formulaire.get('pays') ?? ''), date, voyage, aujourdhui);
+    if (lu.ok) fait = await rattacherLigne(id, lu.paysManuel, lu.dateManuelle);
+    else erreur = lu.erreur;
+  }
+  if (fait && id !== null) {
+    // La ligne reste affichée si elle attend encore quelque chose (le pays, par exemple) ; sinon, la suivante
+    const encore = fileAClasser(await chargerLignes(), voyage).some((l) => l.id === id);
+    return Astro.redirect(`/admin/budget/a-classer?${encore ? `ligne=${id}&faites=${faites}` : `apres=${id}&faites=${faites + 1}`}`, 303);
+  }
+  erreur ??= 'Action impossible.';
+}
+
+const toutes = await chargerLignes();
+const file = fileAClasser(toutes, voyage);
+const parametre = (nom: string) => lireIdentifiant(Astro.url.searchParams.get(nom) ?? undefined);
+// La ligne affichée : celle demandée si elle attend encore, sinon celle qui suit la précédente (ou la première)
+const demandee = file.find((l) => l.id === parametre('ligne'));
+const reference = toutes.find((l) => l.id === parametre('apres'));
+const suivante = reference ? file.find((l) => l.dateAchat > reference.dateAchat || (l.dateAchat === reference.dateAchat && l.id > reference.id)) : undefined;
+const ligne = demandee ?? suivante ?? file[0];
+const position = ligne ? faites + file.indexOf(ligne) + 1 : 0;
+const total = faites + file.length;
+
+const r = ligne ? rattacher(ligne, voyage) : null;
+const commercant = ligne?.commercant ?? null;
+// « À chaque fois » : nombre d'autres lignes que la règle réécrirait, ou null si la question ne se pose pas
+const autres = ligne ? autresLignesDuCommercant(ligne, toutes) : null;
+const suggeree = ligne && !estCategorie(ligne.categorie) ? suggestion(commercant) : null;
+const choisie = ligne && ligne.statut === 'depense' && estCategorie(ligne.categorie) ? ligne.categorie : null;
+// Trajet (B15) : le pays d'arrivée est proposé (note, et repère dans « Rattacher à… »), jamais retenu d'office
+const arriveeProposee = ligne && (suggeree === 'transport' || ligne.categorie === 'transport') ? paysDArrivee(ligne.dateManuelle ?? ligne.dateAchat, voyage) : null;
+const montant = (c: number) => (c < 0 ? `+${euros(-c, { auCentime: true })}` : euros(c, { auCentime: true }));
+const notes: string[] = [];
+if (ligne) {
+  if (estIntermediaire(commercant)) notes.push('Intermédiaire : il cache le vrai commerçant. Pas de règle possible, la catégorie vaut pour cette ligne seulement.');
+  if (plateformeDe(commercant)) notes.push(`Plateforme : ${suggeree ? `${LIBELLES_CATEGORIE[suggeree]} est proposé, jamais retenu d’office` : 'la catégorie dépend de ce qui a été réservé'}. Si c’est pour un autre pays, touche « Rattacher à… ».`);
+  if (ligne.montantEur !== null && ligne.montantEur < 0 && ligne.statut === null) notes.push('Remboursement : aucune dépense d’origine retrouvée (même commerçant, montant au moins égal, 90 jours au plus). Il comptera en dépense négative.');
+  if (r?.type === 'a-classer' && r.raison === 'bascule') notes.push(`Le ${jour(ligne.dateManuelle ?? ligne.dateAchat)}, tu passes de ${nomDe(r.pays[0], voyage)} à ${nomDe(r.pays[1], voyage)}, et la devise ne tranche pas : dans quel pays compte-t-elle ?`);
+  if (arriveeProposee) notes.push(`Trajet : il compte dans le pays d’arrivée. Proposé : ${nomDe(arriveeProposee.cle, voyage)} (arrivée le ${jour(arriveeProposee.date)}), avec « Rattacher à… ».`);
+  if (r?.type === 'a-classer' && r.raison === 'devise-hors-carnet') notes.push('La devise est celle d’un pays absent du carnet : choisis le pays avec « Rattacher à… » (ou ajoute l’étape dans le carnet).');
+}
+const paysAffiche = !r ? '' : r.type === 'pays' ? nomDe(r.cle, voyage) : r.type === 'voyage' ? 'Budget du voyage' : 'Pays à choisir';
+const LIBELLES_CHOIX = (c: Choix) => (c === 'transfert' ? 'Transfert' : c === 'exclu' ? 'Exclu' : LIBELLES_CATEGORIE[c]);
+const bouton = (c: Choix) => ({
+  name: 'valeur', value: c, type: 'submit' as const,
+  'data-commercant': autres !== null ? commercant : undefined, 'data-libelle': LIBELLES_CHOIX(c), 'data-autres': autres !== null ? String(autres) : undefined,
+});
+---
+
+<Budget titre="À classer" onglet="a-classer">
+  <div class="budget-tete"><h1>À classer</h1>{ligne && <span class="compte">{position} / {total}</span>}</div>
+  {erreur && <p class="erreur" role="alert">{erreur}</p>}
+
+  {!ligne ? (
+    <p class="vide">Rien à classer : tout est rangé. <a href="/admin/budget">Voir le Tableau</a></p>
+  ) : (
+    <>
+      <span class="progres" aria-hidden="true"><i style={`width:${(position / total) * 100}%`} /></span>
+      <article class="carte">
+        <p class="meta">{jour(ligne.dateAchat)} · {LIBELLES_SOURCE[ligne.source]}{ligne.montantEur !== null && ligne.montantEur < 0 && <em>remboursement</em>}</p>
+        <p class="montant">{ligne.montantEur === null ? 'Taux en attente' : montant(ligne.montantEur)}</p>
+        {ligne.montantOrigine !== null && ligne.devise && ligne.devise !== 'EUR' && <p class="devise">{montantEnDevise(ligne.montantOrigine, ligne.devise)}</p>}
+        {ligne.libelle && <p class="libelle">{ligne.libelle}</p>}
+        {ligne.note && <p class="note-saisie">{ligne.note}</p>}
+        <details class="rattacher">
+          <summary>{paysAffiche} · <u>Rattacher à…</u></summary>
+          <form method="post" class="formulaire">
+            <input type="hidden" name="action" value="rattacher" /><input type="hidden" name="id" value={ligne.id} />
+            <label>Pays
+              <select name="pays">
+                <option value="" selected={!ligne.paysManuel}>Automatique (déduit)</option>
+                {voyage.pays.map((p) => <option value={p.cle} selected={ligne.paysManuel === p.cle}>{p.nom}{arriveeProposee?.cle === p.cle ? ' · arrivée du trajet' : ''}</option>)}
+                <option value={BUDGET_DU_VOYAGE} selected={ligne.paysManuel === BUDGET_DU_VOYAGE}>Budget du voyage</option>
+              </select>
+            </label>
+            <label>Autre date d’achat <small>(vide = {jour(ligne.dateAchat)})</small><input type="date" name="date" value={ligne.dateManuelle ?? ''} max={lendemain(aujourdhui)} /></label>
+            <button class="bouton" type="submit">Rattacher</button>
+          </form>
+        </details>
+        {notes.map((n) => <p class="note">{n}</p>)}
+      </article>
+
+      {r?.type === 'a-classer' && r.raison === 'bascule' && (
+        <form method="post" class="deux">
+          <input type="hidden" name="action" value="pays" /><input type="hidden" name="id" value={ligne.id} />
+          {r.pays.map((p) => <button type="submit" name="pays" value={p} class="gros centre">{nomDe(p, voyage)}</button>)}
+        </form>
+      )}
+
+      <form method="post" data-classer>
+        <input type="hidden" name="action" value="classer" /><input type="hidden" name="id" value={ligne.id} /><input type="hidden" name="portee" value="ligne" />
+        <h2 class="budget-section">Catégorie</h2>
+        {suggeree && (
+          <button {...bouton(suggeree)} class="gros suggere"><span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[suggeree]}`} />{LIBELLES_CATEGORIE[suggeree]}<small>suggéré</small></button>
+        )}
+        <div class="grille-cat">
+          {CATEGORIES_PAYS.filter((c) => c !== suggeree).map((c) => (
+            <button {...bouton(c)} class:list={['case-cat', { choisie: choisie === c }]}><span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[c]}`} />{LIBELLES_CATEGORIE[c]}</button>
+          ))}
+        </div>
+        <h2 class="budget-section">Budget du voyage · ou pas une dépense</h2>
+        <div class="grille-cat">
+          {CATEGORIES_VOYAGE.filter((c) => c !== suggeree).map((c) => (
+            <button {...bouton(c)} class:list={['case-cat', { choisie: choisie === c }]}><span class="pastille-cat" style={`background:${COULEURS_CATEGORIE[c]}`} />{LIBELLES_CATEGORIE[c]}</button>
+          ))}
+          {ligne.source !== 'saisie' && (
+            <>
+              <button {...bouton('transfert')} class="case-cat neutre">Transfert</button>
+              <button {...bouton('exclu')} class="case-cat neutre">Exclu</button>
+            </>
+          )}
+        </div>
+      </form>
+      {file.length > 1 && <p class="centre"><a class="discret" href={`/admin/budget/a-classer?apres=${ligne.id}&faites=${faites}`}>Passer pour l’instant ›</a></p>}
+      <FeuilleRegle />
+    </>
+  )}
+</Budget>
+
+<script>
+  import '../../../scripts/rafraichir-au-retour'; // à jour en revenant dans l'application (Q83)
+</script>
+
+<style>
+  .compte { color: var(--doux); font-size: 15px; font-weight: 600; }
+  .progres { display: block; height: 4px; margin: 10px 0 16px; border-radius: 2px; background: #f1f5f9; overflow: hidden; }
+  .progres i { display: block; height: 100%; background: var(--accent); }
+  .vide { margin: 20px 0 0; padding: 14px; border-radius: 12px; background: var(--fond-doux); font-size: 14px; }
+  .vide a { color: var(--accent); font-weight: 600; }
+  .carte { padding: 16px; border-radius: 16px; background: var(--fond-doux); }
+  .carte p { margin: 0; }
+  .meta { color: var(--doux); font-size: 13px; }
+  .meta em { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--accent-halo); color: var(--accent); font: 600 11px 'Inter', sans-serif; font-style: normal; }
+  .montant { margin-top: 6px !important; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; }
+  .devise { color: var(--doux); font-size: 15px; }
+  .libelle { margin: 10px 0 !important; font: 13px ui-monospace, 'SF Mono', Menlo, monospace; overflow-wrap: anywhere; }
+  .note-saisie { margin: 10px 0 !important; font-size: 15px; overflow-wrap: anywhere; }
+  .rattacher summary { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; padding: 0 12px; border-radius: 999px; background: #fff; font-size: 14px; font-weight: 500; cursor: pointer; list-style: none; }
+  .rattacher summary::-webkit-details-marker { display: none; }
+  .rattacher u { color: var(--accent); text-decoration: none; }
+  .formulaire { display: grid; gap: 12px; margin-top: 12px; }
+  .formulaire label { display: grid; gap: 4px; font-size: 13px; color: var(--doux); }
+  .formulaire input, .formulaire select { width: 100%; min-height: 44px; padding: 0 10px; border: 1.5px solid var(--trait); border-radius: 12px; background: #fff; font: 16px 'Inter', system-ui, sans-serif; color: var(--encre); }
+  .note { margin: 12px 0 0 !important; padding: 10px 12px; border-left: 3px solid #f59e0b; border-radius: 6px; background: #fffbeb; font-size: 13px; line-height: 1.45; }
+  .deux { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .gros { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; margin-bottom: 8px; padding: 8px 16px; border: 1.5px solid var(--trait); border-radius: 14px; background: #fff; color: var(--encre); font: 600 16px 'Inter', system-ui, sans-serif; cursor: pointer; }
+  .gros.centre { justify-content: center; margin: 0; }
+  .gros.suggere { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-halo); }
+  .gros.suggere small { margin-left: auto; color: var(--accent); font-size: 12px; font-weight: 600; }
+  .centre { text-align: center; }
+  .discret { display: inline-flex; align-items: center; min-height: 44px; margin-top: 8px; color: var(--doux); font-size: 14px; text-decoration: none; }
+</style>

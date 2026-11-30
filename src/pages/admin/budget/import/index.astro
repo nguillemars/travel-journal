@@ -1,0 +1,273 @@
+---
+// Budget · Import (spec §3 « Import », B7, B23, B45, B47, B48, B51, B72) : choisir un fichier (ou, sur le Mac, le glisser dans
+// la page), voir l'aperçu chiffré, puis « Importer ». Historique des imports avec « Annuler ». Le fichier reste dans la page
+// entre l'aperçu et l'import ; le serveur ne le garde jamais.
+import DialogueConfirmation from '../../../../components/admin/DialogueConfirmation.astro';
+import { historiqueImports } from '../../../../db/budget-import';
+import Budget from '../../../../layouts/Budget.astro';
+import { PAGE_CONNEXION } from '../../../../lib/acces';
+import { horodatageEnClair } from '../../../../lib/budget/affichage';
+import { LIBELLES_SOURCE } from '../../../../lib/budget/categories';
+import { jour } from '../../../../lib/parcours';
+import { accesBudget } from '../../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const imports = await historiqueImports();
+const parametre = (nom: string) => Astro.url.searchParams.get(nom);
+const message = parametre('fait') === 'annule' ? 'Import annulé : ses lignes sont supprimées (les règles restent).' : parametre('fait') === 'importe' ? 'Import enregistré.' : null;
+const erreur = parametre('erreur') === 'introuvable' ? 'Cet import n’existe pas (ou plus).' : null;
+---
+
+<Budget titre="Import" onglet="plus">
+  <a class="budget-retour" href="/admin/budget/plus">‹ Plus</a>
+  <h1>Import</h1>
+  <p class="budget-doux">Relevé Fortuneo (fichier QIF ou CSV) ou Revolut (fichier CSV), 2 Mo au plus. La banque et le format sont reconnus tout seuls ; une ligne déjà importée dans l’autre format est ignorée.</p>
+  {message && <p class="annonce" role="status">{message}</p>}
+  {erreur && <p class="erreur" role="alert">{erreur}</p>}
+
+  <label class="zone" data-zone>
+    <input type="file" accept=".qif,.csv,text/csv,text/plain" data-fichier />
+    <b>Choisir un fichier</b>
+    <span>ou le glisser ici</span>
+  </label>
+  <p class="erreur" data-erreur role="alert" hidden></p>
+  <p class="annonce" data-annonce role="status" hidden></p>
+
+  <section class="apercu" data-apercu hidden>
+    <h2 class="budget-section">Aperçu <small data-nom></small></h2>
+    <dl class="chiffres" data-chiffres></dl>
+    <ul class="associees" data-associees hidden></ul>
+    <div class="questions" data-questions hidden></div>
+    <button class="bouton" type="button" data-importer>Importer</button>
+  </section>
+
+  <h2 class="budget-section">Historique</h2>
+  {imports.length === 0 ? (
+    <p class="budget-doux">Aucun import pour l’instant.</p>
+  ) : (
+    <ul class="historique">
+      {imports.map((i) => (
+        <li>
+          <div>
+            <b>{LIBELLES_SOURCE[i.banque]}</b> · {jour(i.periodeDebut)} → {jour(i.periodeFin)}
+            <small>Importé le {horodatageEnClair(i.importeLe, { heure: true })} · {i.nbLignes} ligne{i.nbLignes > 1 ? 's' : ''}</small>
+          </div>
+          <form method="post" action="/admin/budget/import/annuler" data-annuler data-a-la-main={i.aLaMain}>
+            <input type="hidden" name="id" value={i.id} />
+            <button type="submit" class="annuler">Annuler</button>
+          </form>
+        </li>
+      ))}
+    </ul>
+  )}
+  <DialogueConfirmation />
+</Budget>
+
+<script>
+  import { LIBELLES_SOURCE } from '../../../../lib/budget/categories';
+  import { euros } from '../../../../lib/budget/montants';
+  import { TAILLE_MAX_RELEVE } from '../../../../lib/budget/releves';
+  import { jour } from '../../../../lib/parcours';
+  import { demanderConfirmation } from '../../../../scripts/confirmation';
+  import type { ApercuImport } from '../../../../db/budget-import';
+
+  const zone = document.querySelector<HTMLElement>('[data-zone]')!;
+  const choix = document.querySelector<HTMLInputElement>('[data-fichier]')!;
+  const erreur = document.querySelector<HTMLElement>('[data-erreur]')!;
+  const annonce = document.querySelector<HTMLElement>('[data-annonce]')!;
+  const apercu = document.querySelector<HTMLElement>('[data-apercu]')!;
+  const nom = document.querySelector<HTMLElement>('[data-nom]')!;
+  const chiffres = document.querySelector<HTMLElement>('[data-chiffres]')!;
+  const importer = document.querySelector<HTMLButtonElement>('[data-importer]')!;
+  const blocQuestions = document.querySelector<HTMLElement>('[data-questions]')!;
+  const blocAssociations = document.querySelector<HTMLElement>('[data-associees]')!;
+  let fichier: File | null = null; // gardé dans la page entre l'aperçu et l'import (rien n'est gardé côté serveur)
+  let questions: ApercuImport['questions'] = [];
+
+  const montrer = (element: HTMLElement, texte: string | null) => { element.hidden = !texte; element.textContent = texte ?? ''; };
+  const element = (balise: string, classe?: string, texte?: string) => {
+    const e = document.createElement(balise);
+    if (classe) e.className = classe;
+    if (texte !== undefined) e.textContent = texte; // jamais de HTML : les libellés viennent du relevé
+    return e;
+  };
+
+  async function envoyer(adresse: string, f: File, reponses?: Record<string, string | null>) {
+    const corps = new FormData();
+    corps.append('fichier', f);
+    if (reponses) corps.append('reponses', JSON.stringify(reponses));
+    const reponse = await fetch(adresse, { method: 'POST', body: corps, headers: { Accept: 'application/json' } });
+    return (await reponse.json().catch(() => ({ ok: false, erreur: 'Réponse illisible du serveur.' }))) as { ok: boolean; erreur?: string; sessionExpiree?: boolean; apercu?: ApercuImport; importees?: number };
+  }
+
+  // Les réponses choisies : identifiant de réservation → empreinte de la ligne, ou null pour « aucune de ces lignes »
+  function reponsesChoisies() {
+    const reponses: Record<string, string | null> = {};
+    for (const q of questions) {
+      const coche = blocQuestions.querySelector<HTMLInputElement>(`input[name="q${q.reservation.id}"]:checked`);
+      if (coche) reponses[q.reservation.id] = coche.value === 'aucune' ? null : coche.value;
+    }
+    return reponses;
+  }
+  const toutRepondu = () => Object.keys(reponsesChoisies()).length === questions.length;
+
+  // Une question par réservation dont la ligne n'est pas sûre (spec §6) : « Importer » attend toutes les réponses
+  function afficherQuestions(liste: ApercuImport['questions']) {
+    questions = liste;
+    blocQuestions.hidden = liste.length === 0;
+    blocQuestions.replaceChildren(...liste.map((q) => {
+      const bloc = element('fieldset', 'question');
+      const titre = `${q.reservation.plateforme} · ${q.reservation.montant}${q.reservation.note ? ` · ${q.reservation.note}` : ''}`;
+      bloc.appendChild(element('legend', undefined, `Réservation à venir : ${titre}. Laquelle de ces lignes est-ce ?`));
+      const choixPossibles = [
+        ...q.candidates.map((c) => ({ valeur: c.empreinte, texte: `${jour(c.date)} · ${euros(c.montantEur, { auCentime: true })}${c.ecart !== null ? ` (écart ${Math.round(c.ecart * 100)} %)` : ''}`, detail: c.libelle })),
+        { valeur: 'aucune', texte: 'Aucune de ces lignes', detail: 'La réservation reste à venir.' },
+      ];
+      for (const c of choixPossibles) {
+        const etiquette = element('label', 'choix');
+        const bouton = document.createElement('input');
+        bouton.type = 'radio'; bouton.name = `q${q.reservation.id}`; bouton.value = c.valeur;
+        etiquette.appendChild(bouton);
+        const texte = element('span');
+        texte.appendChild(element('b', undefined, c.texte));
+        texte.appendChild(element('small', undefined, c.detail));
+        etiquette.appendChild(texte);
+        bloc.appendChild(etiquette);
+      }
+      return bloc;
+    }));
+    importer.disabled = !toutRepondu();
+  }
+  // Une ligne choisie pour une réservation n'est plus proposée aux autres (une ligne, une réservation au plus)
+  blocQuestions.addEventListener('change', () => {
+    const choisies = new Map<string, string>();
+    blocQuestions.querySelectorAll<HTMLInputElement>('input:checked').forEach((i) => { if (i.value !== 'aucune') choisies.set(i.value, i.name); });
+    blocQuestions.querySelectorAll<HTMLInputElement>('input[type=radio]').forEach((i) => {
+      const prise = choisies.get(i.value);
+      i.disabled = prise !== undefined && prise !== i.name;
+    });
+    importer.disabled = !toutRepondu();
+  });
+
+  // Les associations automatiques, annoncées pour être vérifiées avant « Importer » (spec §6)
+  function afficherAssociations(liste: ApercuImport['associations']) {
+    blocAssociations.hidden = liste.length === 0;
+    blocAssociations.replaceChildren(...liste.map((a) => {
+      const li = element('li');
+      li.appendChild(element('b', undefined, `${a.reservation.plateforme} · ${a.reservation.montant}${a.reservation.note ? ` · ${a.reservation.note}` : ''}`));
+      li.appendChild(element('small', undefined, `↔ ${jour(a.ligne.date)} · ${euros(a.ligne.montantEur, { auCentime: true })} · ${a.ligne.libelle}`));
+      return li;
+    }));
+  }
+
+  function afficher(a: ApercuImport) {
+    const lignes: [string, string][] = [
+      ['Banque', LIBELLES_SOURCE[a.banque]],
+      ['Période', a.periode ? `${jour(a.periode.debut)} → ${jour(a.periode.fin)}` : '—'],
+      ['Nouvelles lignes', String(a.nouvelles)],
+      ['· classées automatiquement', String(a.classees)],
+      ['· à classer', String(a.aClasser)],
+      ['· transferts', String(a.transferts)],
+      ['· exclues', String(a.exclues)],
+      ['Nouvelles dépenses', euros(a.totalNouvellesDepenses, { auCentime: true })],
+      ['Déjà connues (ignorées)', String(a.connues)],
+    ];
+    if (a.associations.length > 0) lignes.push(['Associées à une réservation à venir', String(a.associations.length)]);
+    if (a.questions.length > 0) lignes.push(['Réservations à vérifier', String(a.questions.length)]);
+    if (a.enCours > 0) lignes.push(['En cours chez Revolut (ignorées)', String(a.enCours)]);
+    if (a.illisibles > 0) lignes.push(['Illisibles (non importées)', String(a.illisibles)]);
+    chiffres.replaceChildren(...lignes.flatMap(([titre, valeur]) => {
+      const dt = document.createElement('dt'); dt.textContent = titre;
+      const dd = document.createElement('dd'); dd.textContent = valeur;
+      return [dt, dd];
+    }));
+    importer.hidden = a.nouvelles === 0;
+    if (a.nouvelles === 0) montrer(annonce, 'Rien de nouveau dans ce fichier.');
+    afficherAssociations(a.associations);
+    afficherQuestions(a.questions);
+    apercu.hidden = false;
+  }
+
+  async function choisir(f: File | undefined) {
+    if (!f) return;
+    montrer(erreur, null); montrer(annonce, null); apercu.hidden = true;
+    if (f.size > TAILLE_MAX_RELEVE) return montrer(erreur, 'Fichier trop gros : 2 Mo au plus.');
+    fichier = f;
+    nom.textContent = f.name;
+    try {
+      const r = await envoyer('/admin/budget/import/apercu', f);
+      if (r.sessionExpiree) return montrer(erreur, 'Ta session a expiré : reconnecte-toi.');
+      if (!r.ok || !r.apercu) return montrer(erreur, r.erreur ?? 'Fichier refusé.');
+      afficher(r.apercu);
+    } catch {
+      montrer(erreur, 'Pas de réseau : réessaie quand il revient.');
+    }
+  }
+
+  choix.addEventListener('change', () => choisir(choix.files?.[0]));
+  // Sur le Mac : glisser le fichier dans la page (B72)
+  ['dragenter', 'dragover'].forEach((t) => document.addEventListener(t, (ev) => { ev.preventDefault(); zone.classList.add('survol'); }));
+  ['dragleave', 'drop'].forEach((t) => document.addEventListener(t, (ev) => { ev.preventDefault(); zone.classList.remove('survol'); }));
+  document.addEventListener('drop', (ev) => choisir((ev as DragEvent).dataTransfer?.files?.[0]));
+
+  importer.addEventListener('click', async () => {
+    if (!fichier || !toutRepondu()) return;
+    importer.disabled = true;
+    try {
+      const r = await envoyer('/admin/budget/import/enregistrer', fichier, reponsesChoisies());
+      if (r.sessionExpiree) return montrer(erreur, 'Ta session a expiré : reconnecte-toi.');
+      if (!r.ok) return montrer(erreur, r.erreur ?? 'L’import a échoué.');
+      location.assign('/admin/budget/import?fait=importe');
+    } catch {
+      montrer(erreur, 'Pas de réseau : l’import n’est pas parti. Réessaie.');
+    } finally {
+      importer.disabled = false;
+    }
+  });
+
+  // Annuler un import : confirmation, plus appuyée si certaines de ses lignes ont été classées à la main
+  document.querySelectorAll<HTMLFormElement>('form[data-annuler]').forEach((formulaire) =>
+    formulaire.addEventListener('submit', async (ev) => {
+      if (formulaire.dataset.confirme) return;
+      ev.preventDefault();
+      const aLaMain = Number(formulaire.dataset.aLaMain);
+      const question = aLaMain > 0
+        ? `Annuler cet import ? ${aLaMain} de ses lignes ont été classées à la main : ce classement sera perdu.`
+        : 'Annuler cet import et supprimer ses lignes ?';
+      if (!(await demanderConfirmation(question))) return;
+      formulaire.dataset.confirme = '1';
+      formulaire.requestSubmit();
+    }),
+  );
+</script>
+
+<style>
+  .zone { position: relative; display: grid; place-items: center; gap: 2px; margin-top: 16px; padding: 26px 16px; border: 2px dashed var(--trait-fort); border-radius: 18px; background: var(--fond-doux); text-align: center; cursor: pointer; }
+  .zone.survol { border-color: var(--accent); background: var(--erreur-fond); }
+  .zone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .zone b { font-size: 17px; }
+  .zone span { color: var(--doux); font-size: 13px; }
+  .erreur, .annonce { margin-top: 12px !important; }
+  .chiffres { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; margin: 0 0 16px; font-size: 15px; }
+  .chiffres :global(dt) { color: var(--doux); }
+  .chiffres :global(dd) { margin: 0; font-weight: 600; text-align: right; }
+  .associees { list-style: none; display: grid; gap: 8px; margin: 0 0 16px; padding: 0; }
+  .associees :global(li) { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--fond-doux); font-size: 14px; }
+  .associees :global(small) { color: var(--doux); font-size: 12px; overflow-wrap: anywhere; }
+  .questions { display: grid; gap: 14px; margin: 0 0 16px; }
+  .questions :global(.question) { margin: 0; padding: 12px; border: 1.5px solid var(--trait-fort); border-radius: 14px; }
+  .questions :global(legend) { float: left; width: 100%; margin: 0 0 6px; padding: 0; font-weight: 600; font-size: 15px; }
+  .questions :global(legend + *) { clear: both; }
+  [data-importer]:disabled { opacity: 0.4; cursor: not-allowed; }
+  .questions :global(.choix) { display: flex; gap: 10px; align-items: flex-start; min-height: 48px; padding: 8px 0; border-bottom: 1px solid var(--trait); cursor: pointer; }
+  .questions :global(.choix:last-child) { border-bottom: 0; }
+  .questions :global(.choix input) { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+  .questions :global(.choix span) { display: grid; gap: 2px; min-width: 0; }
+  .questions :global(.choix small) { color: var(--doux); font-size: 12px; overflow-wrap: anywhere; }
+  .historique { list-style: none; margin: 0; padding: 0; }
+  .historique li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--trait); font-size: 14px; }
+  .historique small { display: block; color: var(--doux); font-size: 12px; }
+  .annuler { min-height: 44px; padding: 0 12px; border: 1.5px solid var(--trait); border-radius: 12px; background: #fff; color: var(--erreur); font: 600 14px 'Inter', system-ui, sans-serif; cursor: pointer; }
+</style>

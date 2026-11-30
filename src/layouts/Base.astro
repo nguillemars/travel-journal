@@ -1,0 +1,65 @@
+---
+// Squelette commun des pages du carnet : balises <head>, police Inter, couleurs et styles de base.
+interface Props {
+  titre: string;
+}
+const { titre } = Astro.props;
+---
+
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{titre}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <slot name="head" />
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>
+
+<style is:global>
+  /* Les couleurs du design D, utilisables partout sous forme de variables */
+  :root {
+    --encre: #0f172a;
+    --texte: #374151;
+    --doux: #64748b;
+    --trait: #e5e7eb;
+    --trait-fort: #cbd5e1; /* contour en pointillé (zone « ajouter ») */
+    --fond-doux: #f8fafc;
+    --accent: #f43f5e;
+    --accent-halo: rgba(244, 63, 94, 0.15); /* halo corail autour d'un choix actif */
+    --erreur: #be123c; /* texte d'un message d'erreur */
+    --erreur-fond: #fff1f2;
+    color-scheme: light;
+  }
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: #fff;
+    color: var(--encre);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  img {
+    display: block;
+    max-width: 100%;
+  }
+  a {
+    color: inherit;
+  }
+  .icone {
+    flex: none;
+    color: var(--doux);
+  }
+</style>

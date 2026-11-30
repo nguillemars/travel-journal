@@ -1,0 +1,1 @@
+ALTER TABLE `envois_connexion` ADD `empreinte_appareil` text DEFAULT '' NOT NULL;

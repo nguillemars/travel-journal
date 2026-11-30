@@ -1,0 +1,17 @@
+# Variables pour le développement local : copier ce fichier en .dev.vars (jamais commité, voir .gitignore).
+# Elles remplacent celles de wrangler.jsonc quand on lance « npm run dev ».
+
+# Adresse du site en local
+BETTER_AUTH_URL=http://localhost:4321
+
+# Clé de session (longue chaîne aléatoire), par exemple : openssl rand -base64 32
+BETTER_AUTH_SECRET=remplacer-par-une-longue-chaine-aleatoire
+
+# Seule adresse e-mail autorisée à se connecter à l'administration (/admin)
+PROPRIETAIRE_EMAIL=moi@example.com
+
+# Mailpit, fausse boîte aux lettres locale (https://mailpit.axllent.org) : les e-mails y arrivent, aucun vrai envoi
+MAILPIT_URL=http://localhost:8025
+
+# En production, ajouter en secrets (npx wrangler secret put NOM) :
+#   BETTER_AUTH_SECRET, PROPRIETAIRE_EMAIL, RESEND_API_KEY

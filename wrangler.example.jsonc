@@ -1,0 +1,58 @@
+// Configuration Cloudflare (lue par Wrangler, l'outil en ligne de commande de Cloudflare).
+// Elle décrit le Worker (l'application) et les ressources auxquelles il a accès : les « bindings ».
+// À adapter avant la première mise en ligne : voir le README, section « Mettre en ligne ».
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "carnet-de-voyage",
+	"compatibility_date": "2026-11-16",
+	"compatibility_flags": ["global_fetch_strictly_public"],
+	"main": "@astrojs/cloudflare/entrypoints/server",
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS"
+	},
+	"observability": {
+		"enabled": true
+	},
+
+	// Adresses publiques (Cloudflare crée les enregistrements DNS et les certificats HTTPS).
+	// Le domaine doit être géré par Cloudflare. www est redirigé vers l'adresse principale par src/middleware.ts.
+	"routes": [
+		{ "pattern": "exemple.com", "custom_domain": true },
+		{ "pattern": "www.exemple.com", "custom_domain": true }
+	],
+	// Pas d'adresse *.workers.dev : le carnet n'est accessible que par son domaine
+	"workers_dev": false,
+	"preview_urls": false,
+
+	// Base de données D1 : accessible dans le code via env.DB
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "carnet-de-voyage",
+			// Identifiant donné par : npx wrangler d1 create carnet-de-voyage
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			// Les migrations générées par Drizzle sont rangées ici
+			"migrations_dir": "drizzle"
+		}
+	],
+
+	// Variables non secrètes. En local, .dev.vars les remplace (voir .dev.vars.example).
+	// Les secrets (clé Resend, adresse du propriétaire, clé de session) ne sont JAMAIS ici : npx wrangler secret put.
+	"vars": {
+		// Adresse du site : sert aussi d'adresse officielle (redirections) et de base des liens envoyés par e-mail
+		"BETTER_AUTH_URL": "https://exemple.com",
+		// Adresse d'expédition des e-mails (domaine vérifié chez Resend)
+		"EXPEDITEUR_EMAIL": "carnet@exemple.com",
+		// « oui » = seuls les lecteurs acceptés (et le propriétaire) voient le carnet ; « non » = ouvert à tous
+		"CARNET_PRIVE": "non"
+	},
+
+	// Stockage R2 des photos : accessible dans le code via env.PHOTOS
+	"r2_buckets": [
+		{
+			"binding": "PHOTOS",
+			"bucket_name": "carnet-de-voyage-photos"
+		}
+	]
+}

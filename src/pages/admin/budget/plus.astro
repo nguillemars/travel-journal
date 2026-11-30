@@ -1,0 +1,68 @@
+---
+// Budget · Plus (spec §3 « Navigation », B12, B66) : les écrans moins fréquents : Import, Réservations à venir, Export
+// et Règles apprises (MB1, puis MB2).
+import CalendarClock from '@lucide/astro/icons/calendar-clock';
+import ChevronRight from '@lucide/astro/icons/chevron-right';
+import FileDown from '@lucide/astro/icons/file-down';
+import FileUp from '@lucide/astro/icons/file-up';
+import ListChecks from '@lucide/astro/icons/list-checks';
+import { historiqueImports } from '../../../db/budget-import';
+import { chargerRegles } from '../../../db/budget-regles';
+import { chargerAVenir } from '../../../db/budget-reservations';
+import Budget from '../../../layouts/Budget.astro';
+import { PAGE_CONNEXION } from '../../../lib/acces';
+import { horodatageEnClair } from '../../../lib/budget/affichage';
+import { euros } from '../../../lib/budget/montants';
+import { totalEngage } from '../../../lib/budget/reservations';
+import { accesBudget } from '../../../lib/proprietaire';
+
+// Second verrou (en plus du middleware) : la session du propriétaire est revérifiée ici
+if (!(await accesBudget(Astro.locals, Astro.request.headers))) return Astro.redirect(PAGE_CONNEXION, 303);
+
+const [imports, regles, aVenir] = await Promise.all([historiqueImports(), chargerRegles(), chargerAVenir()]);
+const engage = totalEngage(aVenir);
+const dernier = imports[0];
+---
+
+<Budget titre="Plus" onglet="plus">
+  <h1>Plus</h1>
+  <ul class="menu">
+    <li>
+      <a href="/admin/budget/import">
+        <FileUp size={22} aria-hidden="true" />
+        <span><b>Import</b><small>{dernier ? `Dernier import le ${horodatageEnClair(dernier.importeLe)} · ${imports.length} en tout` : 'Relevés Fortuneo (QIF ou CSV) et Revolut (CSV)'}</small></span>
+        <ChevronRight size={18} aria-hidden="true" class="fleche" />
+      </a>
+    </li>
+    <li>
+      <a href="/admin/budget/reservations">
+        <CalendarClock size={22} aria-hidden="true" />
+        <span><b>Réservations à venir</b><small>{engage.nb === 0 ? 'Aucune pour l’instant' : `${engage.nb} · ${euros(engage.total)} engagés`}</small></span>
+        <ChevronRight size={18} aria-hidden="true" class="fleche" />
+      </a>
+    </li>
+    <li>
+      <a href="/admin/budget/export">
+        <FileDown size={22} aria-hidden="true" />
+        <span><b>Export</b><small>Fichier CSV pour un tableur ou un bilan</small></span>
+        <ChevronRight size={18} aria-hidden="true" class="fleche" />
+      </a>
+    </li>
+    <li>
+      <a href="/admin/budget/regles">
+        <ListChecks size={22} aria-hidden="true" />
+        <span><b>Règles apprises</b><small>{regles.length === 0 ? 'Aucune pour l’instant' : `${regles.length} règle${regles.length > 1 ? 's' : ''}`}</small></span>
+        <ChevronRight size={18} aria-hidden="true" class="fleche" />
+      </a>
+    </li>
+  </ul>
+</Budget>
+
+<style>
+  .menu { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 10px; }
+  .menu a { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px; border: 1.5px solid var(--trait); border-radius: 16px; background: #fff; color: var(--encre); text-decoration: none; }
+  .menu span { display: grid; gap: 2px; min-width: 0; }
+  .menu b { font-size: 16px; }
+  .menu small { color: var(--doux); font-size: 13px; }
+  .menu :global(.fleche) { margin-left: auto; flex: none; color: var(--doux); }
+</style>

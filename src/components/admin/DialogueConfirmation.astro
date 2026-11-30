@@ -1,0 +1,23 @@
+---
+// Fenêtre de confirmation commune de l'administration (supprimer une étape, une photo).
+// À placer une fois par page ; on l'ouvre avec demanderConfirmation() (src/scripts/confirmation.ts).
+// L'élément <dialog> natif gère le fond grisé, la touche Échap et le focus.
+---
+
+<dialog class="confirmation" data-confirmation aria-labelledby="confirmation-question">
+  <p id="confirmation-question" class="question" data-question></p>
+  <p class="avertissement">Cette action est définitive.</p>
+  <div class="boutons">
+    <button class="bouton danger" type="button" data-oui>Supprimer</button>
+    <button class="bouton secondaire" type="button" data-non>Annuler</button>
+  </div>
+</dialog>
+
+<style>
+  .confirmation { width: min(92vw, 380px); border: 0; border-radius: 20px; padding: 22px; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.3); }
+  .confirmation::backdrop { background: rgba(15, 23, 42, 0.45); }
+  .question { margin: 0; font-size: 19px; font-weight: 700; }
+  .avertissement { margin: 6px 0 16px; color: var(--doux); }
+  .boutons { display: grid; gap: 10px; }
+  .danger { background: var(--erreur); }
+</style>
