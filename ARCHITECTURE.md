@@ -193,7 +193,7 @@ carnet-de-voyage/
 
 ### Cloudflare D1 — binding `DB`
 
-- **Type** : SQLite géré par Cloudflare. Base `carnet-de-voyage`, région Europe de l'Ouest (`weur`).
+- **Type** : SQLite géré par Cloudflare. Base `travel-journal`, région Europe de l'Ouest (`weur`).
 - **Contenu** : les étapes du voyage (dont le point de départ, Paris), la liste de leurs photos, les lecteurs et leurs visites ; le budget : lignes (MB0), imports et règles apprises (MB1).
 - **Schéma** : `src/db/schema.ts`, `src/db/schema-auth.ts` et `src/db/schema-budget.ts` → migrations `0000_creation_etapes_photos`, `0001_trajet_et_depart`, `0002_code_pays`, `0003_tables_connexion`, `0004_miniatures`, `0005_envois_connexion`, `0006_empreinte_appareil`, `0007_retours`, `0008_cle_envoi`, `0009_lecteurs`, `0010_budget_lignes`, `0011_budget_imports_regles`, `0012_categories_b74` (conversion de données seulement) et `0013_budget_reservations`.
 
@@ -243,7 +243,7 @@ Better Auth a ses propres tables (migration `0003`) : `user` (le propriétaire, 
 
 ### Cloudflare R2 — binding `PHOTOS`
 
-- **Type** : stockage d'objets compatible S3. Bucket `carnet-de-voyage-photos`, région `weur`.
+- **Type** : stockage d'objets compatible S3. Bucket `travel-journal-photos`, région `weur`.
 - **Contenu** : les fichiers photo, deux par photo : `etapes/<slug>/<uuid>.webp` (2 560 px) et `etapes/<slug>/<uuid>-mini.webp` (800 px), ou `.jpg` si le navigateur ne produit pas de WebP. Compressés et débarrassés des métadonnées (GPS) dans le navigateur avant l'envoi ; le serveur revérifie format, poids et dimensions. Vide en ligne pour l'instant (M4).
 - **Accès** : uniquement via le Worker, pas d'adresse R2 publique. Lecture : `/photos/...` (en-tête `nosniff`) ; écriture : envoi d'une photo depuis l'administration ; effacement : suppression d'une photo ou d'une étape (`env.PHOTOS.delete`), en gardant les fichiers encore utilisés ailleurs.
 
@@ -271,7 +271,7 @@ navigateur bloque (empreinte d'intégrité invalide). Ce n'est pas notre code et
 ## 6. Déploiement et infrastructure
 
 - **Fournisseur** : Cloudflare. D1 et R2 en Europe de l'Ouest, près des lecteurs en France.
-- **Exécution** : un Worker `carnet-de-voyage`, domaines personnalisés `exemple.com` et
+- **Exécution** : un Worker `travel-journal`, domaines personnalisés `exemple.com` et
   `www.exemple.com` (DNS et certificats HTTPS créés par Cloudflare). `www` est redirigé
   vers `exemple.com` par le middleware.
 - **Adresses désactivées** : `workers_dev: false` et `preview_urls: false`. Le site n'est

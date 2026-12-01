@@ -6,7 +6,7 @@ set -euo pipefail
 cible="${1:?Préciser --local ou --remote}"
 cd "$(dirname "$0")"
 
-npx wrangler d1 execute carnet-de-voyage "$cible" --file etapes-test.sql
+npx wrangler d1 execute travel-journal "$cible" --file etapes-test.sql
 for photo in photos-test/*.jpg; do
-  npx wrangler r2 object put "carnet-de-voyage-photos/test/$(basename "$photo")" --file "$photo" --content-type image/jpeg "$cible"
+  npx wrangler r2 object put "travel-journal-photos/test/$(basename "$photo")" --file "$photo" --content-type image/jpeg "$cible"
 done
