@@ -1,0 +1,88 @@
+# Vérifications automatiques : sur chaque pull request (y compris celles venant d'un fork) et sur chaque envoi dans main.
+# Mêmes commandes qu'à la main (README, « Commandes ») : rien n'est déployé, aucun secret n'est utilisé.
+# Actions figées par leur empreinte de commit (version entre parenthèses), publiées depuis plus de deux semaines.
+name: Vérifications
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Lecture seule : le workflow ne peut rien modifier dans le dépôt
+permissions:
+  contents: read
+
+# Un nouvel envoi sur la même branche annule la vérification précédente, devenue inutile
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    name: Types, lint, tests et build (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '26'] # la plus ancienne version acceptée (champ engines) et la plus récente
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # (v7.0.1)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # (v7.1.0)
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Types, lint et tests (npm run verifier)
+        run: npm run verifier
+      - name: Compilation (npm run build)
+        run: npm run build
+
+  securite:
+    name: Vérification de sécurité (npm run test:acces)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PORT: 4321
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # (v7.0.1)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # (v7.1.0)
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      # Réglages d'essai, inventés à chaque passage : carnet privé et paiement actifs, pour que toutes les vérifications tournent.
+      # Les clés Stripe sont factices : la vérification n'envoie que des requêtes qui doivent être refusées.
+      - name: Réglages locaux d'essai (.dev.vars)
+        run: |
+          cat > .dev.vars <<EOF
+          BETTER_AUTH_URL=http://localhost:$PORT
+          BETTER_AUTH_SECRET=$(openssl rand -base64 32)
+          PROPRIETAIRE_EMAIL=proprietaire@example.com
+          MAILPIT_URL=http://localhost:8025
+          CARNET_PRIVE=oui
+          PAIEMENT=oui
+          STRIPE_SECRET_KEY=sk_test_ci_factice
+          STRIPE_WEBHOOK_SECRET=whsec_ci_factice
+          EOF
+      - name: Base locale d'essai (migrations + faux voyage, dont le lecteur fictif)
+        run: |
+          npm run db:migrate:local
+          npm run db:budget-test:local
+      - name: Démarrer le serveur local
+        run: |
+          npx astro dev --port "$PORT" --background
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null "http://localhost:$PORT/admin/connexion" && exit 0
+            sleep 1
+          done
+          echo "Le serveur n'a pas démarré en 60 secondes"; npx astro dev logs; exit 1
+      - name: Vérification de sécurité
+        run: BASE="http://localhost:$PORT" npm run test:acces
+      - name: Journal du serveur (en cas d'échec)
+        if: failure()
+        run: npx astro dev logs
