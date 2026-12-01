@@ -3,11 +3,13 @@
 // (retirer, renvoyer un lien), accès refusés ou retirés, visites récentes. Page protégée par le middleware.
 import { env } from 'cloudflare:workers';
 import { accepter, effacer, inviter, listeDesLecteurs, refuser, renvoyerLien, retirer } from '../../db/lecteurs';
+import { derniersPaiements, paiementPropose } from '../../db/paiements';
 import { chargerParcours } from '../../db/requetes';
 import Admin from '../../layouts/Admin.astro';
 import { carnetPrive, PAGE_CONNEXION } from '../../lib/acces';
 import { lireIdentifiant } from '../../lib/identifiants';
 import { lireDemandeAcces, PRENOM_MAX } from '../../lib/lecteurs';
+import { montantLisible } from '../../lib/paiement';
 
 // Deuxième verrou (en plus du middleware) : sans propriétaire connecté, on renvoie vers la connexion
 if (!Astro.locals.proprietaire) return Astro.redirect(PAGE_CONNEXION, 303);
@@ -38,7 +40,8 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const { tous, visitesRecentes } = await listeDesLecteurs();
+const [{ tous, visitesRecentes }, paiementsRecus] = await Promise.all([listeDesLecteurs(), derniersPaiements()]);
+const payantActif = paiementPropose();
 const enAttente = tous.filter((l) => l.statut === 'en-attente');
 const acceptes = tous.filter((l) => l.statut === 'accepte');
 const anciens = tous.filter((l) => l.statut === 'refuse' || l.statut === 'retire');
@@ -116,6 +119,7 @@ const message = fait === 'effacer' ? 'Lecteur effacé (avec ses visites).' : fai
               <p class="nom">{l.prenom}</p>
               <p class="details">{l.email}</p>
               <p class="details">
+                {l.payant && <span class="paye">payé</span>}
                 {l.accesJusquau ? `Accès jusqu'au ${date(l.accesJusquau)}` : 'Lien envoyé, pas encore ouvert'}
                 {' · '}{l.nbVisites > 0 ? `${l.nbVisites} visite${l.nbVisites > 1 ? 's' : ''}, la dernière le ${date(l.derniereVisite)}` : 'aucune visite'}
               </p>
@@ -144,6 +148,23 @@ const message = fait === 'effacer' ? 'Lecteur effacé (avec ses visites).' : fai
           </li>
         ))}
       </ul>
+    </section>
+  )}
+
+  {(payantActif || paiementsRecus.length > 0) && (
+    <section>
+      <h2>Paiements <small>{payantActif ? 'accès payant actif' : 'accès payant désactivé'}</small></h2>
+      {paiementsRecus.length === 0 ? <p class="vide">Aucun paiement pour l'instant.</p> : (
+        <ul class="visites">
+          {paiementsRecus.map((pa) => (
+            <li class:list={{ arembourser: pa.statut === 'a-rembourser' }}>
+              <b>{pa.prenom}</b> · {montantLisible(pa.centimes)} · {dateHeure(pa.payeLe)}
+              {pa.statut === 'a-rembourser' && ' · à rembourser (accès refusé ou retiré) : depuis le tableau de bord Stripe'}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p class="vide">Un lecteur qui a payé retrouve un accès gratuit si tu l'acceptes ou l'invites toi-même. Retirer son accès ne le rembourse pas.</p>
     </section>
   )}
 
@@ -193,4 +214,7 @@ const message = fait === 'effacer' ? 'Lecteur effacé (avec ses visites).' : fai
   .inviter button { margin-top: 6px; min-height: 48px; }
   .erreur { margin: 0; font-size: 13px; color: var(--erreur); }
   .visites { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+  .visites + .vide { margin-top: 10px; font-size: 13px; }
+  .arembourser { color: var(--erreur); }
+  .paye { margin-right: 6px; padding: 1px 8px; border-radius: 999px; background: var(--fond-doux); color: var(--encre); font-weight: 600; }
 </style>

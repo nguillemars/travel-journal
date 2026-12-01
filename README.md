@@ -73,6 +73,26 @@ Il faut un compte Cloudflare, un domaine géré par Cloudflare et un compte Rese
 
 `public/robots.txt` demande aux moteurs de recherche de ne pas indexer le site.
 
+## Accès payant (Stripe, facultatif)
+
+Avec le carnet privé, les lecteurs peuvent payer pour lire tout de suite, sans attendre votre accord. Ils choisissent leur montant (prix libre, avec un minimum) sur la page `/acces`, paient sur la page sécurisée de Stripe, et le carnet s'ouvre aussitôt pour 120 jours. À la fin, ils repaient. Les lecteurs que vous invitez ou acceptez restent gratuits.
+
+1. Créer un compte [Stripe](https://stripe.com) et récupérer la clé secrète (Développeurs → Clés API).
+2. Créer le webhook (Développeurs → Webhooks → Ajouter une destination) :
+   - adresse : `https://exemple.com/api/stripe/webhook`
+   - événements : `checkout.session.completed` et `checkout.session.async_payment_succeeded`
+   - puis recopier la clé de signature (`whsec_…`).
+3. Ajouter les secrets :
+   ```sh
+   npx wrangler secret put STRIPE_SECRET_KEY        # sk_live_…
+   npx wrangler secret put STRIPE_WEBHOOK_SECRET    # whsec_…
+   ```
+4. Dans `wrangler.jsonc` : `CARNET_PRIVE` et `PAIEMENT` à `"oui"`, `PAIEMENT_MINIMUM` au montant minimum en euros. Puis `npm run db:migrate:remote` et `npm run deploy`.
+
+**Essayer en local** avec les clés de test (`sk_test_…`) et la [CLI Stripe](https://docs.stripe.com/stripe-cli) : `stripe listen --forward-to localhost:4321/api/stripe/webhook` affiche la clé `whsec_…` à mettre dans `.dev.vars` (voir `.dev.vars.example`). Carte de test : `4242 4242 4242 4242`, date future, n'importe quel code.
+
+Les paiements apparaissent dans `/admin/lecteurs`. Une personne dont vous avez refusé ou retiré l'accès ne peut pas payer. Si elle a payé pendant que vous fermiez son accès, le paiement est marqué « à rembourser » et vous êtes prévenu par e-mail : le remboursement se fait depuis le tableau de bord Stripe.
+
 ## Contribuer
 
 Les signalements et propositions sont les bienvenus par les issues et les pull requests. Avant de proposer une modification, lire le [guide de contribution](CONTRIBUTING.md) et lancer `npm run verifier`.

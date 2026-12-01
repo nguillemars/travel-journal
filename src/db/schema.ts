@@ -70,6 +70,21 @@ export const lecteurs = sqliteTable('lecteurs', {
   accesJusquau: instant('acces_jusquau'), // fin des 120 jours ; vide tant que le lien n'a pas été utilisé
   derniereVisite: instant('derniere_visite'),
   nbVisites: integer('nb_visites').notNull().default(0),
+  // Accès obtenu en payant (Stripe) : à sa fin, le lecteur repaie. Faux pour un lecteur invité ou accepté par le propriétaire (gratuit).
+  payant: integer('payant', { mode: 'boolean' }).notNull().default(false),
+});
+
+// Paiements Stripe des lecteurs (prix libre) : une ligne par session Checkout payée. Gardés même si le lecteur est effacé
+// (trace des sommes reçues). « a-rembourser » : payé alors que le propriétaire avait refusé ou retiré l'accès.
+export const paiements = sqliteTable('paiements', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  sessionStripe: text('session_stripe').notNull().unique(), // cs_live_… : un même paiement n'est jamais compté deux fois
+  lecteurId: integer('lecteur_id').references(() => lecteurs.id, { onDelete: 'set null' }),
+  prenom: text('prenom').notNull(),
+  email: text('email').notNull(),
+  centimes: integer('centimes').notNull(),
+  statut: text('statut', { enum: ['paye', 'a-rembourser'] }).notNull(),
+  payeLe: instant('paye_le').notNull(),
 });
 
 // Liens d'accès envoyés par e-mail : seule l'EMPREINTE du jeton est gardée ; valables 7 jours, une seule fois
@@ -89,3 +104,4 @@ export const visites = sqliteTable('visites', {
 });
 
 export type Lecteur = typeof lecteurs.$inferSelect;
+export type Paiement = typeof paiements.$inferSelect;

@@ -38,14 +38,19 @@
 	],
 
 	// Variables non secrètes. En local, .dev.vars les remplace (voir .dev.vars.example).
-	// Les secrets (clé Resend, adresse du propriétaire, clé de session) ne sont JAMAIS ici : npx wrangler secret put.
+	// Les secrets (clé Resend, clés Stripe, adresse du propriétaire, clé de session) ne sont JAMAIS ici : npx wrangler secret put.
 	"vars": {
 		// Adresse du site : sert aussi d'adresse officielle (redirections) et de base des liens envoyés par e-mail
 		"BETTER_AUTH_URL": "https://exemple.com",
 		// Adresse d'expédition des e-mails (domaine vérifié chez Resend)
 		"EXPEDITEUR_EMAIL": "carnet@exemple.com",
 		// « oui » = seuls les lecteurs acceptés (et le propriétaire) voient le carnet ; « non » = ouvert à tous
-		"CARNET_PRIVE": "non"
+		"CARNET_PRIVE": "non",
+		// Accès payant (Stripe, prix libre) : « oui » propose de payer pour lire tout de suite. Ne marche qu'avec CARNET_PRIVE à « oui »
+		// et les secrets STRIPE_SECRET_KEY et STRIPE_WEBHOOK_SECRET (voir le README, section « Accès payant »)
+		"PAIEMENT": "non",
+		// Montant minimum en euros (nombre entier, 1 au moins)
+		"PAIEMENT_MINIMUM": "5"
 	},
 
 	// Stockage R2 des photos : accessible dans le code via env.PHOTOS

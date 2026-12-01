@@ -197,5 +197,26 @@ verifier(sw.statut === 200 && /javascript/.test(sw.entetes['content-type'] ?? ''
 const horsLigne = await brut('GET', '/hors-ligne/saisie'); // sans « .html » : c'est l'adresse que garde le service worker
 verifier(horsLigne.statut === 200 && !/\d[\d\s]*(,\d{2})?\s?€|Japon|Corée|fetch\(/.test(horsLigne.texte), `GET /hors-ligne/saisie → ${horsLigne.statut} (attendu : 200, formulaire vide, sans montant, pays ni appel au serveur)`);
 
-console.log(echecs === 0 ? '\nAdministration, budget, adresses de connexion (et carnet privé) bien protégés.' : `\n${echecs} vérification(s) en échec : NE PAS METTRE EN LIGNE.`);
+// ---------- Accès payant (Stripe) ----------
+// Le webhook est public, mais refuse tout appel sans signature valide (aucune lecture en base, aucun accès ouvert).
+// Corps : un « paiement terminé » plausible ; si la protection sautait, il ouvrirait un accès à une adresse d'essai.
+const fauxPaiement = JSON.stringify({ type: 'checkout.session.completed', data: { object: { id: 'cs_test_essaiSecurite000001', object: 'checkout.session', mode: 'payment', payment_status: 'paid', currency: 'eur', amount_total: 100, metadata: { carnet: 'acces-lecteur', prenom: 'Essai', email: 'essai-securite@example.com' } } } });
+const maintenantS = Math.floor(Date.now() / 1000);
+const signaturesFausses = [
+  ['sans signature', {}],
+  ['signature inventée', { 'Stripe-Signature': `t=${maintenantS},v1=${'0'.repeat(64)}` }],
+  ['signature ancienne (rejeu)', { 'Stripe-Signature': `t=${maintenantS - 3600},v1=${'a'.repeat(64)}` }],
+  ['en-tête mal formé', { 'Stripe-Signature': 'n-importe-quoi' }],
+];
+for (const [nom, entetes] of signaturesFausses) {
+  const r = await fetch(`${BASE}/api/stripe/webhook`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json', ...entetes }, body: fauxPaiement });
+  verifier(r.status === 400, `webhook Stripe (${nom}) : POST /api/stripe/webhook → ${r.status} (attendu : 400)`);
+}
+// La page de retour de Stripe n'ouvre jamais le carnet pour une session inventée (aucun cookie de lecteur posé)
+for (const session of ['cs_test_inventee00000000001', 'cs_live_inventee00000000001', 'pas-une-session']) {
+  const r = await fetch(`${BASE}/acces/merci?session=${session}`, { redirect: 'manual' });
+  verifier(!(r.headers.get('set-cookie') ?? '').includes('carnet_lecteur'), `GET /acces/merci?session=${session} → ${r.status}, aucun cookie de lecteur`);
+}
+
+console.log(echecs === 0 ? '\nAdministration, budget, adresses de connexion, paiement (et carnet privé) bien protégés.' : `\n${echecs} vérification(s) en échec : NE PAS METTRE EN LIGNE.`);
 process.exit(echecs === 0 ? 0 : 1);
