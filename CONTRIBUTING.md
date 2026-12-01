@@ -35,6 +35,8 @@ npm run verifier
 
 Cette commande lance la vérification des types (`astro check`), le lint (ESLint) puis les tests. Elle s'arrête à la première erreur.
 
+Les mêmes vérifications, plus la compilation et `npm run test:acces`, tournent automatiquement sur chaque pull request (onglet **Checks**). Une pull request dont les vérifications échouent n'est pas fusionnée.
+
 Selon ce que vous modifiez :
 
 - **Logique dans `src/lib/`** : ajoutez ou complétez un test à côté du fichier (`src/lib/mon-module.test.ts`). Les tests utilisent l'outil intégré à Node (`node --test`), sans bibliothèque supplémentaire.

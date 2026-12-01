@@ -374,6 +374,7 @@ astro dev --background            # ou npm run dev ; gérer avec astro dev stop|
 
 ### Tests et qualité
 
+- **CI** (GitHub Actions, `.github/workflows/verifications.yml`) : sur chaque pull request et chaque envoi dans `main`, `npm run verifier` et `npm run build` sous Node 22 et 26, puis `npm run test:acces` contre un serveur local d'essai (base locale, faux voyage, réglages et clés Stripe factices). Aucun secret, aucun déploiement ; actions figées par empreinte de commit.
 - **Tests** : 187 tests unitaires (`parcours`, `connexion`, `photos`, `identifiants`, `fiche-etape`, `acces`, `lecteurs`, `rechargement`, `meteo`, `lieux`, et pour le budget `rattachement`, `tableau`, `saisie`, `montants`, `taux`, `requete`, `releves`, `commercant`, `classement`, `reservations`, `export`, `hors-ligne`), avec l'outil intégré à Node (aucune dépendance), et `npm run test:acces` (vérification de sécurité, serveur démarré).
 - **Scénarios du budget** : `~/.cache/carnet-tests/test-budget.mjs` (MB0 : Tableau, liste, carte, Saisir, Annuler, réessai après réponse perdue, clé en double, envois bricolés, reclasser, rattacher, montant débité, supprimer) et `test-budget-mb1.mjs` (MB1 : import des faux relevés, aperçu, réimport « rien de nouveau », À classer, règle « à chaque fois », intermédiaire, plateforme, modifier et supprimer une règle, annuler un import), sur iPhone simulé et le faux voyage.
 - **Scénario de connexion** : script puppeteer qui lit les e-mails dans Mailpit (adresse inconnue, bon et mauvais code, lien, lien réutilisé, déconnexion).
@@ -396,7 +397,6 @@ Dette technique visible :
 
 - Le globe pèse environ 530 Ko compressés (three.js) : depuis le 20/11 (M5), il est chargé après le reste de la page ; le poids lui-même reste.
 - Les photos de test (sans miniature) s'affichent en grande version dans la frise ; les vraies photos ont leur miniature.
-- Pas de CI (les vérifications se lancent à la main : `npm run verifier`, `npm run test:acces`).
 - `npm audit` : 4 alertes « modérées » venant d'`esbuild` dans `drizzle-kit` (outil de migrations, absent du site en ligne), et depuis le 24/11 8 de plus venant de `minimatch` dans les outils de lint (`eslint`, `typescript-eslint` : lenteur possible sur des motifs de fichiers piégés, sur le Mac seulement) ; à revoir en M5.
 
 ## 10. Glossaire
