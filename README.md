@@ -106,7 +106,7 @@ Les paiements apparaissent dans `/admin/lecteurs`. Une personne dont vous avez r
 
 ## Contribuer
 
-Les signalements et propositions sont les bienvenus par les issues et les pull requests. Avant de proposer une modification, lire le [guide de contribution](CONTRIBUTING.md) et lancer `npm run verifier`.
+Les signalements et propositions sont les bienvenus par les issues et les pull requests. Avant de proposer une modification, lire le [guide de contribution](CONTRIBUTING.md) et lancer `npm run verifier`. Les échanges suivent le [code de conduite](CODE_OF_CONDUCT.md).
 
 Pour signaler une faille de sécurité, merci de ne pas ouvrir d'issue publique : utiliser l'onglet **Security** du dépôt (« Report a vulnerability »).
 

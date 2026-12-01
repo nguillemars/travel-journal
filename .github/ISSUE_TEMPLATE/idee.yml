@@ -1,0 +1,32 @@
+name: Proposer une idée
+description: Une amélioration ou une nouvelle fonctionnalité
+labels: [idée]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci pour votre idée ! Le carnet est pensé d'abord pour un voyageur qui publie depuis son téléphone :
+        on en discute ici avant que quelqu'un écrive du code (voir CONTRIBUTING.md, « Avant de commencer »).
+  - type: textarea
+    id: besoin
+    attributes:
+      label: Le besoin
+      description: Quel problème cela résout-il, et pour qui (voyageur, lecteur) ?
+    validations:
+      required: true
+  - type: textarea
+    id: proposition
+    attributes:
+      label: Ce que vous proposez
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Autres pistes envisagées
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: Je suis prêt à proposer une pull request pour cette idée

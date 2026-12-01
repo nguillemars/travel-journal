@@ -1,0 +1,57 @@
+name: Signaler un bug
+description: Quelque chose ne marche pas comme prévu
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de signaler ce problème !
+        **Faille de sécurité ?** N'ouvrez pas d'issue publique : utilisez l'onglet **Security** du dépôt, puis « Report a vulnerability ».
+  - type: textarea
+    id: probleme
+    attributes:
+      label: Ce qui se passe
+      description: Décrivez le problème en quelques phrases.
+    validations:
+      required: true
+  - type: textarea
+    id: etapes
+    attributes:
+      label: Pour le reproduire
+      description: Les étapes, une par ligne.
+      placeholder: |
+        1. Aller sur /admin
+        2. Toucher « Ajouter une étape »
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: attendu
+    attributes:
+      label: Ce qui était attendu
+    validations:
+      required: true
+  - type: dropdown
+    id: ou
+    attributes:
+      label: Où
+      options:
+        - Pages du carnet (visiteur)
+        - Administration (/admin)
+        - Accès des lecteurs ou carnet privé
+        - Accès payant (Stripe)
+        - Budget
+        - Installation ou développement local
+        - Autre
+    validations:
+      required: true
+  - type: input
+    id: appareil
+    attributes:
+      label: Appareil et navigateur
+      placeholder: iPhone 15, Safari / Mac, Chrome 140…
+  - type: textarea
+    id: complements
+    attributes:
+      label: Captures ou messages d'erreur
+      description: Retirez toute donnée personnelle (adresses e-mail, clés, lieux) avant d'envoyer.
