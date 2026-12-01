@@ -14,7 +14,7 @@ PROPRIETAIRE_EMAIL=moi@example.com
 MAILPIT_URL=http://localhost:8025
 
 # Accès payant (facultatif, voir le README, section « Accès payant ») : clés de TEST Stripe en local.
-# La clé du webhook est affichée par : stripe listen --forward-to localhost:4321/api/stripe/webhook
+# La clé du webhook est affichée par : stripe listen --print-secret (marche à suivre complète : README, « Accès payant »)
 # CARNET_PRIVE=oui
 # PAIEMENT=oui
 # STRIPE_SECRET_KEY=sk_test_...

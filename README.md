@@ -89,7 +89,18 @@ Avec le carnet privé, les lecteurs peuvent payer pour lire tout de suite, sans 
    ```
 4. Dans `wrangler.jsonc` : `CARNET_PRIVE` et `PAIEMENT` à `"oui"`, `PAIEMENT_MINIMUM` au montant minimum en euros. Puis `npm run db:migrate:remote` et `npm run deploy`.
 
-**Essayer en local** avec les clés de test (`sk_test_…`) et la [CLI Stripe](https://docs.stripe.com/stripe-cli) : `stripe listen --forward-to localhost:4321/api/stripe/webhook` affiche la clé `whsec_…` à mettre dans `.dev.vars` (voir `.dev.vars.example`). Carte de test : `4242 4242 4242 4242`, date future, n'importe quel code.
+**Essayer en local**, sans argent réel, avec un bac à sable Stripe et la [CLI Stripe](https://docs.stripe.com/stripe-cli) (`brew install stripe/stripe-cli/stripe`) :
+
+1. Clé secrète de test (`sk_test_…`, page [Clés API de test](https://dashboard.stripe.com/test/apikeys)) dans `.dev.vars`, avec `CARNET_PRIVE=oui` et `PAIEMENT=oui` (voir `.dev.vars.example`).
+2. `stripe login`, sur le même compte ou bac à sable que la clé.
+3. `stripe listen --print-secret` affiche la clé `whsec_…` à mettre dans `STRIPE_WEBHOOK_SECRET`.
+4. Laisser tourner, dans un autre terminal (les événements doivent être nommés) :
+   ```sh
+   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded --forward-to localhost:4321/api/stripe/webhook
+   ```
+5. `npm run dev`, puis payer sur http://localhost:4321/acces avec la carte de test `4242 4242 4242 4242`, une date future et n'importe quel code. Les e-mails arrivent dans Mailpit.
+
+Si le serveur démarre sur un autre port que 4321, mettre ce port dans `BETTER_AUTH_URL` (`.dev.vars`) et dans la commande `stripe listen` : c'est l'adresse de retour après le paiement.
 
 Les paiements apparaissent dans `/admin/lecteurs`. Une personne dont vous avez refusé ou retiré l'accès ne peut pas payer. Si elle a payé pendant que vous fermiez son accès, le paiement est marqué « à rembourser » et vous êtes prévenu par e-mail : le remboursement se fait depuis le tableau de bord Stripe.
 
