@@ -1,0 +1,9 @@
+# Choix proposés à l'ouverture d'une issue : les deux modèles ci-contre, et pas d'issue vide (elles arrivent sans les infos utiles)
+blank_issues_enabled: false
+contact_links:
+  - name: Signaler une faille de sécurité
+    url: https://github.com/nguillemars/travel-journal/security/advisories/new
+    about: En privé, jamais dans une issue publique.
+  - name: Guide de contribution
+    url: https://github.com/nguillemars/travel-journal/blob/main/CONTRIBUTING.md
+    about: Installer le projet, proposer une modification, règles du projet.

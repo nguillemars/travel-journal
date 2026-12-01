@@ -4,7 +4,7 @@ Merci de votre intérêt ! Les signalements de bugs, les idées et les pull requ
 
 Le Carnet de voyage est né d'un besoin personnel : il est pensé d'abord pour un voyageur qui publie depuis son téléphone. Pour éviter de travailler pour rien, lisez la section « Avant de commencer ».
 
-Les échanges se font en français. L'anglais est accepté.
+Les échanges se font en français. L'anglais est accepté. Ils suivent le [code de conduite](CODE_OF_CONDUCT.md).
 
 ## Avant de commencer
 

@@ -318,7 +318,7 @@ navigateur bloque (empreinte d'intégrité invalide). Ce n'est pas notre code et
   demandes de code (Q62) : 5 e-mails par quart d'heure **par appareil** et 30 par jour en tout (table `envois_connexion` : heure d'envoi et empreinte SHA-256 salée de l'adresse IP, jamais l'IP ; effacées après un jour). Compter et noter se font en une seule instruction SQL, donc des demandes simultanées ne dépassent pas la limite. Un envoi réservé compte même si l'e-mail échoue. Quelqu'un qui connaît l'adresse du propriétaire peut encore le **gêner** (pas entrer) : annuler son code par trois essais faux (le lien du même e-mail marche toujours), ou épuiser les 30 e-mails du jour depuis plusieurs connexions internet (une session déjà ouverte n'est pas touchée).
 - **Visibilité** : le carnet est caché des moteurs de recherche de trois façons :
   balise `<meta name="robots">`, en-tête `X-Robots-Tag` (`src/middleware.ts`) et
-  `public/robots.txt`. Le dépôt GitHub reste privé pendant le voyage (il permettrait de savoir où est le propriétaire).
+  `public/robots.txt`. Le dépôt public ne contient que des données d'exemple (`seed/`) : les vraies étapes et photos, qui diraient où se trouve le voyageur, ne vivent que dans la base et le stockage de chaque installation.
 - **Transport** : HTTPS obligatoire. Certificat géré et renouvelé par Cloudflare. En
   production, le middleware redirige (301) toute requête `http://` ou sur `www.exemple.com`
   vers `https://exemple.com`, en conservant le chemin, et ajoute l'en-tête
@@ -361,7 +361,7 @@ astro dev --background            # ou npm run dev ; gérer avec astro dev stop|
 | Commande | Rôle |
 |---|---|
 | `npm run verifier` | **Avant chaque mise en ligne** : types (`astro check`), lint (`eslint .`) puis tests ; s'arrête à la première erreur |
-| `npm test` | 187 tests : logique du parcours (dont les retours), connexion, photos, identifiants, fiche d'étape, accès, lecteurs, rechargement, météo, lieux, budget (`node --test`) |
+| `npm test` | 204 tests : logique du parcours (dont les retours), connexion, photos, identifiants, fiche d'étape, accès, lecteurs, paiement, rechargement, météo, lieux, budget (`node --test`) |
 | `npm run check` / `npm run lint` | Types seuls / lint seul |
 | `npm run test:acces` | Vérification de sécurité contre le serveur démarré (`BASE=https://exemple.com` pour le site en ligne) |
 | `npm run db:generate` | Génère une migration à partir de `src/db/schema.ts` |
@@ -375,7 +375,7 @@ astro dev --background            # ou npm run dev ; gérer avec astro dev stop|
 ### Tests et qualité
 
 - **CI** (GitHub Actions, `.github/workflows/verifications.yml`) : sur chaque pull request et chaque envoi dans `main`, `npm run verifier` et `npm run build` sous Node 22 et 26, puis `npm run test:acces` contre un serveur local d'essai (base locale, faux voyage, réglages et clés Stripe factices). Aucun secret, aucun déploiement ; actions figées par empreinte de commit.
-- **Tests** : 187 tests unitaires (`parcours`, `connexion`, `photos`, `identifiants`, `fiche-etape`, `acces`, `lecteurs`, `rechargement`, `meteo`, `lieux`, et pour le budget `rattachement`, `tableau`, `saisie`, `montants`, `taux`, `requete`, `releves`, `commercant`, `classement`, `reservations`, `export`, `hors-ligne`), avec l'outil intégré à Node (aucune dépendance), et `npm run test:acces` (vérification de sécurité, serveur démarré).
+- **Tests** : 204 tests unitaires (`parcours`, `connexion`, `photos`, `identifiants`, `fiche-etape`, `acces`, `lecteurs`, `paiement`, `rechargement`, `meteo`, `lieux`, et pour le budget `rattachement`, `tableau`, `saisie`, `montants`, `taux`, `requete`, `releves`, `commercant`, `classement`, `reservations`, `export`, `hors-ligne`), avec l'outil intégré à Node (aucune dépendance), et `npm run test:acces` (vérification de sécurité, serveur démarré).
 - **Scénarios du budget** : `~/.cache/carnet-tests/test-budget.mjs` (MB0 : Tableau, liste, carte, Saisir, Annuler, réessai après réponse perdue, clé en double, envois bricolés, reclasser, rattacher, montant débité, supprimer) et `test-budget-mb1.mjs` (MB1 : import des faux relevés, aperçu, réimport « rien de nouveau », À classer, règle « à chaque fois », intermédiaire, plateforme, modifier et supprimer une règle, annuler un import), sur iPhone simulé et le faux voyage.
 - **Scénario de connexion** : script puppeteer qui lit les e-mails dans Mailpit (adresse inconnue, bon et mauvais code, lien, lien réutilisé, déconnexion).
 - **Vérification visuelle** : captures « iPhone » (390 × 844, émulation mobile) avec puppeteer-core, puis test sur un vrai téléphone.
