@@ -3,7 +3,9 @@
 // À adapter avant la première mise en ligne : voir le README, section « Mettre en ligne ».
 {
 	"$schema": "./node_modules/wrangler/config-schema.json",
-	"name": "carnet-de-voyage",
+	// Nom du Worker, de la base et du stockage des photos : propres à ce projet. Ne pas reprendre ceux d'un autre carnet
+	// déjà en ligne sur le même compte Cloudflare : « npm run deploy » le remplacerait.
+	"name": "travel-journal",
 	"compatibility_date": "2026-11-16",
 	"compatibility_flags": ["global_fetch_strictly_public"],
 	"main": "@astrojs/cloudflare/entrypoints/server",
@@ -29,8 +31,8 @@
 	"d1_databases": [
 		{
 			"binding": "DB",
-			"database_name": "carnet-de-voyage",
-			// Identifiant donné par : npx wrangler d1 create carnet-de-voyage
+			"database_name": "travel-journal",
+			// Identifiant donné par : npx wrangler d1 create travel-journal
 			"database_id": "00000000-0000-0000-0000-000000000000",
 			// Les migrations générées par Drizzle sont rangées ici
 			"migrations_dir": "drizzle"
@@ -57,7 +59,7 @@
 	"r2_buckets": [
 		{
 			"binding": "PHOTOS",
-			"bucket_name": "carnet-de-voyage-photos"
+			"bucket_name": "travel-journal-photos"
 		}
 	]
 }

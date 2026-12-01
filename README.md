@@ -54,8 +54,8 @@ Il faut un compte Cloudflare, un domaine géré par Cloudflare et un compte Rese
 1. Se connecter : `npx wrangler login`.
 2. Créer la base et le stockage des photos :
    ```sh
-   npx wrangler d1 create carnet-de-voyage        # recopier l'identifiant dans database_id (wrangler.jsonc)
-   npx wrangler r2 bucket create carnet-de-voyage-photos
+   npx wrangler d1 create travel-journal        # recopier l'identifiant dans database_id (wrangler.jsonc)
+   npx wrangler r2 bucket create travel-journal-photos
    ```
 3. Dans `wrangler.jsonc`, remplacer `exemple.com` par votre domaine (`routes`, `BETTER_AUTH_URL`, `EXPEDITEUR_EMAIL`).
 4. Ajouter les secrets :

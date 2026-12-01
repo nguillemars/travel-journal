@@ -5,5 +5,5 @@
 #   npm run db:budget-test:local
 set -euo pipefail
 cd "$(dirname "$0")"
-npx wrangler d1 execute carnet-de-voyage --local --file etapes-test.sql
-npx wrangler d1 execute carnet-de-voyage --local --file budget-test.sql
+npx wrangler d1 execute travel-journal --local --file etapes-test.sql
+npx wrangler d1 execute travel-journal --local --file budget-test.sql
