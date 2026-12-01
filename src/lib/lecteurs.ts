@@ -38,9 +38,10 @@ export function lireDemandeAcces(formulaire: FormData): ResultatDemande {
 // - déjà acceptée   → renouvellement simple (Q79) : un nouveau lien part directement ;
 // - déjà en attente → rien de plus (le propriétaire a déjà été prévenu) ;
 // - refusée, retirée → rien (la page répond pareil, sans dire pourquoi).
-export function suiteDeLaDemande(statut: StatutLecteur | null) {
+// - accès PAYÉ et terminé → rien : le lecteur repaie (src/lib/paiement.ts) ; un lecteur invité ou accepté reste gratuit.
+export function suiteDeLaDemande(statut: StatutLecteur | null, payantExpire = false) {
   if (statut === null) return 'nouvelle-demande';
-  if (statut === 'accepte') return 'envoyer-lien';
+  if (statut === 'accepte') return payantExpire ? 'rien' : 'envoyer-lien';
   if (statut === 'en-attente') return 'deja-en-attente';
   return 'rien';
 }

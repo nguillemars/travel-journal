@@ -13,5 +13,13 @@ PROPRIETAIRE_EMAIL=moi@example.com
 # Mailpit, fausse boîte aux lettres locale (https://mailpit.axllent.org) : les e-mails y arrivent, aucun vrai envoi
 MAILPIT_URL=http://localhost:8025
 
+# Accès payant (facultatif, voir le README, section « Accès payant ») : clés de TEST Stripe en local.
+# La clé du webhook est affichée par : stripe listen --forward-to localhost:4321/api/stripe/webhook
+# CARNET_PRIVE=oui
+# PAIEMENT=oui
+# STRIPE_SECRET_KEY=sk_test_...
+# STRIPE_WEBHOOK_SECRET=whsec_...
+
 # En production, ajouter en secrets (npx wrangler secret put NOM) :
 #   BETTER_AUTH_SECRET, PROPRIETAIRE_EMAIL, RESEND_API_KEY
+#   et pour l'accès payant : STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET

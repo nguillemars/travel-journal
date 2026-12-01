@@ -1,0 +1,84 @@
+---
+// Retour de la page de paiement Stripe (/acces/merci?session=cs_…). La session est relue auprès de Stripe (l'adresse
+// peut être bricolée) : payée, elle est enregistrée si le webhook ne l'a pas déjà fait, et le carnet s'ouvre sur cet
+// appareil (cookie signé), jusqu'à la fin de l'accès payé. Une adresse de retour de plus de 24 h n'ouvre plus rien.
+import Base from '../../layouts/Base.astro';
+import { enregistrerPaiement, lecteurDuPaiement, paiementPropose, relireSession } from '../../db/paiements';
+import { cookieLecteur } from '../../lib/lecteurs';
+import { COOKIE_LECTEUR, PAGE_ACCES } from '../../lib/acces';
+import { TITRE_CARNET } from '../../lib/carnet';
+import { sessionPlausible } from '../../lib/paiement';
+import { env } from 'cloudflare:workers';
+
+if (!paiementPropose()) return Astro.redirect(PAGE_ACCES, 303);
+
+const session = Astro.url.searchParams.get('session') ?? '';
+let etat: 'ouvert' | 'en-cours' | 'inconnu' = 'inconnu';
+let prenom = '';
+let fin = 0;
+
+if (sessionPlausible(session)) {
+  try {
+    const relue = await relireSession(session);
+    if (typeof relue === 'object') {
+      await enregistrerPaiement(relue.paiement); // sans effet si le webhook est passé avant
+      const lecteur = await lecteurDuPaiement(session);
+      if (lecteur?.accesJusquau) {
+        fin = lecteur.accesJusquau.getTime();
+        prenom = lecteur.prenom;
+        Astro.cookies.set(COOKIE_LECTEUR, await cookieLecteur(lecteur.id, fin, env.BETTER_AUTH_SECRET), {
+          httpOnly: true,
+          secure: import.meta.env.PROD,
+          sameSite: 'lax',
+          path: '/',
+          expires: new Date(fin),
+        });
+        etat = 'ouvert';
+      }
+    } else if (relue === 'attente') {
+      etat = 'en-cours'; // session du carnet pas encore payée : paiement différé
+    }
+  } catch (erreur) {
+    console.error('paiement:retour-echec', String(erreur));
+    etat = 'en-cours'; // Stripe injoignable : le webhook prendra le relais et l'e-mail partira
+  }
+}
+
+const jour = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+---
+
+<Base titre={`Merci · ${TITRE_CARNET}`}>
+  <main class="acces">
+    <p class="sur">Carnet de voyage</p>
+    <h1>{TITRE_CARNET}</h1>
+    {etat === 'ouvert' ? (
+      <div role="status">
+        <p><b>Merci {prenom}&nbsp;!</b></p>
+        <p>Ton paiement est bien arrivé. Le carnet t'est ouvert sur cet appareil jusqu'au {jour.format(fin)}.</p>
+        <p class="aide">Un e-mail de confirmation est parti, avec un lien pour ouvrir le carnet sur un autre appareil.</p>
+        <a class="bouton" href="/">Ouvrir le carnet</a>
+      </div>
+    ) : etat === 'en-cours' ? (
+      <div role="status">
+        <p><b>Merci&nbsp;!</b></p>
+        <p>Ton paiement est en cours de validation. Dès qu'il sera confirmé, tu recevras un e-mail avec ton lien d'accès.</p>
+        <p class="aide">Rien reçu d'ici une heure&nbsp;? Regarde dans les courriers indésirables.</p>
+      </div>
+    ) : (
+      <div>
+        <p>Cette page de confirmation a expiré ou n'est pas valable.</p>
+        <p class="aide">Si tu as payé, ton lien d'accès est dans l'e-mail de confirmation. Sinon, redemande un lien avec la même adresse.</p>
+        <a class="bouton" href={PAGE_ACCES}>Retour</a>
+      </div>
+    )}
+  </main>
+</Base>
+
+<style>
+  .acces { max-width: 440px; margin: 0 auto; padding: 56px 20px 80px; }
+  .sur { margin: 0; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--doux); }
+  h1 { margin: 6px 0 20px; font-size: 30px; line-height: 1.15; }
+  p { margin: 0 0 12px; line-height: 1.5; }
+  .aide { font-size: 14px; color: var(--doux); }
+  .bouton { display: flex; align-items: center; justify-content: center; width: 100%; margin-top: 16px; min-height: 52px; border-radius: 14px; background: var(--encre); color: #fff; font: 600 16px 'Inter', system-ui, sans-serif; text-decoration: none; }
+</style>

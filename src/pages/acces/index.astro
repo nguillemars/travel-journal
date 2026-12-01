@@ -2,14 +2,18 @@
 // Demande d'accès au carnet privé (Q77) : prénom + adresse e-mail. Le propriétaire est prévenu et accepte ;
 // le lecteur reçoit alors un lien d'accès (120 jours). Déjà accepté : un nouveau lien part directement (Q79).
 // La réponse est toujours la même, quelle que soit l'adresse (on ne dit pas qui a déjà accès).
+// Accès payant (réglage PAIEMENT, src/lib/paiement.ts) : en plus, un formulaire « accès immédiat » à prix libre, qui
+// envoie vers la page de paiement Stripe ; l'accès s'ouvre au retour (/acces/merci), sans attendre le propriétaire.
 import { env, waitUntil } from 'cloudflare:workers';
 import { reserverEnvoi } from '../../db/envois-connexion';
 import { demanderAcces, lecteurDuCookie } from '../../db/lecteurs';
+import { creerSessionPaiement, montantMinimum, paiementPropose } from '../../db/paiements';
 import Base from '../../layouts/Base.astro';
 import { carnetPrive, COOKIE_LECTEUR } from '../../lib/acces';
 import { TITRE_CARNET } from '../../lib/carnet';
 import { empreinteAppareil } from '../../lib/connexion';
-import { lireDemandeAcces, PRENOM_MAX } from '../../lib/lecteurs';
+import { ACCES_JOURS, lireDemandeAcces, PRENOM_MAX } from '../../lib/lecteurs';
+import { lireDemandePaiement } from '../../lib/paiement';
 
 // Carnet ouvert, ou lecteur qui a déjà accès : direction le carnet
 if (!carnetPrive(env.CARNET_PRIVE) || (await lecteurDuCookie(Astro.cookies.get(COOKIE_LECTEUR)?.value))) return Astro.redirect('/', 303);
@@ -18,8 +22,33 @@ let envoyee: string | null = null; // le prénom, une fois la demande partie
 let valeurs = { prenom: '', email: '' };
 let erreurs: { prenom?: string; email?: string } = {};
 
-if (Astro.request.method === 'POST') {
-  const formulaire = await Astro.request.formData().catch(() => new FormData());
+const payant = paiementPropose();
+const minimum = montantMinimum();
+let valeursPaiement = { prenom: '', email: '', montant: '' };
+let erreursPaiement: { prenom?: string; email?: string; montant?: string } = {};
+let refusPaiement: string | null = null;
+
+const formulaire = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => new FormData()) : null;
+
+if (formulaire && payant && formulaire.get('action') === 'payer') {
+  // Accès immédiat : prénom, adresse et montant choisi, puis direction la page de paiement Stripe
+  const lu = lireDemandePaiement(formulaire, minimum);
+  if (lu.ok) {
+    valeursPaiement = { prenom: lu.prenom, email: lu.email, montant: String(formulaire.get('montant') ?? '') };
+    try {
+      const adresse = await creerSessionPaiement(lu);
+      if (adresse) return Astro.redirect(adresse, 303);
+      refusPaiement = 'Le paiement n’est pas possible avec cette adresse. Contacte directement l’auteur du carnet.';
+    } catch (erreur) {
+      console.error('paiement:session-echec', String(erreur));
+      refusPaiement = 'Le paiement est indisponible pour le moment. Réessaie dans quelques minutes.';
+    }
+  } else {
+    valeursPaiement = lu.valeurs;
+    erreursPaiement = lu.erreurs;
+  }
+} else if (formulaire) {
+  // Demande d'accès gratuite, ou nouveau lien pour un lecteur qui a déjà accès
   const lu = lireDemandeAcces(formulaire);
   if (lu.ok) {
     envoyee = lu.prenom;
@@ -50,7 +79,32 @@ if (Astro.request.method === 'POST') {
       </div>
     ) : (
       <>
-        <p class="intro">Ce carnet est privé. Indique ton prénom et ton adresse e-mail&nbsp;: dès que ta demande sera acceptée, tu recevras un lien pour l'ouvrir.</p>
+        {payant && (
+          <section class="payer">
+            <p class="intro">Ce carnet est privé. Pour le lire tout de suite, choisis ton montant (prix libre, à partir de {minimum}&nbsp;€)&nbsp;: le carnet s'ouvre dès le paiement, pour {ACCES_JOURS} jours.</p>
+            {refusPaiement && <p class="refus" role="alert">{refusPaiement}</p>}
+            <form method="post" class="formulaire">
+              <input type="hidden" name="action" value="payer" />
+              <label for="p-prenom">Prénom</label>
+              <input id="p-prenom" name="prenom" type="text" autocomplete="given-name" required maxlength={PRENOM_MAX} value={valeursPaiement.prenom} {...(erreursPaiement.prenom ? { 'aria-invalid': 'true', 'aria-describedby': 'p-erreur-prenom' } : {})} />
+              {erreursPaiement.prenom && <p class="erreur" id="p-erreur-prenom">{erreursPaiement.prenom}</p>}
+              <label for="p-email">Adresse e-mail</label>
+              <input id="p-email" name="email" type="email" autocomplete="email" inputmode="email" required value={valeursPaiement.email} {...(erreursPaiement.email ? { 'aria-invalid': 'true', 'aria-describedby': 'p-erreur-email' } : {})} />
+              {erreursPaiement.email && <p class="erreur" id="p-erreur-email">{erreursPaiement.email}</p>}
+              <label for="p-montant">Montant (en euros)</label>
+              <input id="p-montant" name="montant" type="text" inputmode="decimal" autocomplete="off" required placeholder={`${minimum}`} value={valeursPaiement.montant} {...(erreursPaiement.montant ? { 'aria-invalid': 'true', 'aria-describedby': 'p-erreur-montant' } : {})} />
+              {erreursPaiement.montant && <p class="erreur" id="p-erreur-montant">{erreursPaiement.montant}</p>}
+              <button type="submit">Payer et ouvrir le carnet</button>
+            </form>
+            <p class="aide">Paiement sécurisé par Stripe. Tu reçois aussi un e-mail pour ouvrir le carnet sur un autre appareil.</p>
+          </section>
+        )}
+        {payant
+          ? <h2>Invité par l'auteur, ou déjà lecteur&nbsp;?</h2>
+          : null}
+        <p class="intro">{payant
+          ? 'Indique ton prénom et ton adresse e-mail : si tu as déjà accès, un nouveau lien te sera envoyé ; sinon, ta demande sera transmise à l’auteur du carnet.'
+          : 'Ce carnet est privé. Indique ton prénom et ton adresse e-mail : dès que ta demande sera acceptée, tu recevras un lien pour l’ouvrir.'}</p>
         <form method="post" class="formulaire">
           <label for="prenom">Prénom</label>
           <input id="prenom" name="prenom" type="text" autocomplete="given-name" required maxlength={PRENOM_MAX} value={valeurs.prenom} {...(erreurs.prenom ? { 'aria-invalid': 'true', 'aria-describedby': 'erreur-prenom' } : {})} />
@@ -58,9 +112,9 @@ if (Astro.request.method === 'POST') {
           <label for="email">Adresse e-mail</label>
           <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required value={valeurs.email} {...(erreurs.email ? { 'aria-invalid': 'true', 'aria-describedby': 'erreur-email' } : {})} />
           {erreurs.email && <p class="erreur" id="erreur-email">{erreurs.email}</p>}
-          <button type="submit">Demander l'accès</button>
+          <button type="submit" class:list={{ secondaire: payant }}>{payant ? 'Recevoir mon lien' : 'Demander l’accès'}</button>
         </form>
-        <p class="aide">Déjà accepté&nbsp;? Indique la même adresse&nbsp;: un nouveau lien te sera envoyé.</p>
+        {!payant && <p class="aide">Déjà accepté&nbsp;? Indique la même adresse&nbsp;: un nouveau lien te sera envoyé.</p>}
       </>
     )}
   </main>
@@ -77,6 +131,10 @@ if (Astro.request.method === 'POST') {
   input[aria-invalid='true'] { border-color: var(--erreur); }
   button { margin-top: 16px; min-height: 52px; border: 0; border-radius: 14px; background: var(--encre); color: #fff; font: 600 16px 'Inter', system-ui, sans-serif; cursor: pointer; }
   .erreur { margin: 0; font-size: 13px; color: var(--erreur); }
+  .payer { margin-bottom: 36px; padding-bottom: 28px; border-bottom: 1.5px solid var(--trait); }
+  h2 { margin: 0 0 8px; font-size: 18px; }
+  button.secondaire { border: 1.5px solid var(--encre); background: transparent; color: var(--encre); }
+  .refus { margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: var(--erreur-fond); font-size: 14px; line-height: 1.45; }
   .aide { margin: 20px 0 0; font-size: 13px; color: var(--doux); }
   .merci p { margin: 0 0 12px; line-height: 1.5; }
 </style>

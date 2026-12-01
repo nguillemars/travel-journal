@@ -37,6 +37,11 @@ test('suite de la demande : nouvelle, renouvellement simple (Q79), déjà en att
   assert.equal(suiteDeLaDemande('retire'), 'rien');
 });
 
+test('suite de la demande : un accès payé et terminé ne se renouvelle pas gratuitement (il faut repayer)', () => {
+  assert.equal(suiteDeLaDemande('accepte', true), 'rien');
+  assert.equal(suiteDeLaDemande('accepte', false), 'envoyer-lien'); // invité, ou accès payé encore en cours (autre appareil)
+});
+
 test('accès valide : accepté et avant la fin des 120 jours', () => {
   const maintenant = Date.UTC(2026, 10, 22);
   assert.equal(ACCES_JOURS, 120);
