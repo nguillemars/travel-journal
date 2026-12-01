@@ -65,6 +65,7 @@ Selon ce que vous modifiez :
 - Évitez d'ajouter une dépendance quand quelques lignes de code suffisent.
 - Si une dépendance est nécessaire : expliquez pourquoi dans la pull request, choisissez une version **publiée depuis plus de deux semaines**, et notez-la **exactement** dans `package.json` (sans `^`).
 - Le projet utilise npm : gardez `package-lock.json` à jour.
+- Les scripts d'installation des dépendances sont refusés par défaut (`allowScripts` dans `package.json`). Si npm en signale un nouveau, ne l'autorisez pas sans expliquer pourquoi dans la pull request.
 
 ### Sécurité
 
