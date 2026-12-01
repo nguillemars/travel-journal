@@ -75,7 +75,7 @@ Il faut un compte Cloudflare, un domaine géré par Cloudflare et un compte Rese
 
 ## Contribuer
 
-Les signalements et propositions sont les bienvenus par les issues et les pull requests. Avant de proposer une modification, lancer `npm run verifier`.
+Les signalements et propositions sont les bienvenus par les issues et les pull requests. Avant de proposer une modification, lire le [guide de contribution](CONTRIBUTING.md) et lancer `npm run verifier`.
 
 Pour signaler une faille de sécurité, merci de ne pas ouvrir d'issue publique : utiliser l'onglet **Security** du dépôt (« Report a vulnerability »).
 
